@@ -1,43 +1,86 @@
 {
   "network": "testnet",
-  "version": "v4 buyer-only release",
-  "wasmHash": "62bcfbc0929cfbd6d34c794cb34a1a83d2e1d26d5c5f7676c3932d0127fcbd8d",
-  "wasmBytes": 12875,
+  "version": "v6 simple auto release + buyer refund before deadline",
+  "wasmHash": "1924f711031b970631942987d9b6d6349ee22d7614d508ab660785d16a3dd95c",
+  "wasmBytes": 14833,
   "admin": "GCDRAWO5TWNDPAIBSOK7IYWMID43V3GXHSMWIC6UFGNUMITVWB5YJN72",
-  "uploadTx": "7430686ec0ad6c6f86af6cefddd1e44ed8a12e4ecf8150a282d6e62eb3405e6d",
+  "uploadTx": "30d95bc455047988899b63e555da84d397ec35ae1ddfd890f96935fc0811f3cb",
   "instances": {
     "XLM": {
-      "contractId": "CD2IFQ62U2IJND4VBQ3CEYTN2DW2UCOMMH2A5IF6HBGK4WNYEFVWD65M",
+      "contractId": "CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deployTx": "0167b4878a6c678340dd54d45d1ad160c49775e98ed2bf5fe56629d385b47c8c",
-      "ledger": 6417106,
+      "deployTx": "39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355",
+      "ledger": 6421014,
       "tokenLabel": "native XLM SAC"
     },
     "USDC": {
-      "contractId": "CC4727ZUZPXVJWVL6LO3YSCNXXVUWEWGUIRWABLKVHSSOAEOGAB4E64C",
+      "contractId": "CDZEO7W6WRP6OUZGF7FPGZ3CXESF4RLI7DBZUN3Y3356ZT4BT62IPXHJ",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-      "deployTx": "5d6ef706bee7fc8ca9a953dae3105a6e89a2148d545e744fa1a28f9a448489b7",
-      "ledger": 6417107,
+      "deployTx": "5ed66b02fdb1e31f7222023ac18d5494157f7c3f09b9877828d5fcb0aa8b9ea2",
+      "ledger": 6421015,
       "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
     }
   },
-  "contractId": "CD2IFQ62U2IJND4VBQ3CEYTN2DW2UCOMMH2A5IF6HBGK4WNYEFVWD65M",
+  "contractId": "CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L",
   "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTx": "0167b4878a6c678340dd54d45d1ad160c49775e98ed2bf5fe56629d385b47c8c",
-  "ledger": 6417106,
-  "note": "v4: only recorded buyer can release (buyer auth, seller rejected error 8), timelock 10 minutes to 30 days, random invoice ids, seller stored only as sha256 commitment. Admin secret in relayer/.env (gitignored). Earlier vaults superseded.",
+  "deployTx": "39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355",
+  "ledger": 6421014,
+  "note": "v6 simple: window starts at payment. Buyer releases after delivery or refunds before deadline. Silence auto releases seller at deadline. No dispute, no arbitrator. Random ids, seller hash only. Admin secret in relayer/.env gitignored.",
   "e2e": {
     "date": "2026-12-24",
-    "directFundInvoice": "13575867547211879671",
-    "createTx": "d00eba78075411af16623ea96cb55ee47b0ef9b2ed26f839535b3ac6b55c361d",
-    "fundTx": "2498c83ac21cc92ff9056c6b695b1bf2ee2b3314e08adab53bf045772adf471a",
-    "sellerClaimRejected": "Error(Contract, #8) BuyerMismatch",
-    "buyerClaimTx": "879746bde311def0517162c65dab9a5567db20512bb8d1d59a149fa8fff7a1e1",
-    "muxedInvoice": "1369238010365041225",
-    "muxedCreateTx": "c3c3fe45f412089e40ca7a749c442e4bf703ec43cb36ba69a8f27e8daca7b4a4",
-    "muxedPayTx": "cdb6b0dd798d94f3f761ef81cc51065cc184972b13c053d129d6c0429c5d133a",
-    "creditTx": "72748870b13b14406045e7aaa9a248bb6721b76990191a4397027de0e638ca38",
-    "muxedSellerClaimRejected": "Error(Contract, #8) BuyerMismatch",
-    "muxedBuyerClaimTx": "011f3e22b402bd0f2259885101b8b9b03ff95e4d110369e0e6530b38a6ef98b2"
+    "seller": "GCCUA32ZQ3SUXQGMPM5XLNR3S66R6A2BRKBYMVELDNZC7DSEZ5A7FFLD",
+    "buyer": "GD4RH2AHXEF5MINRNJD2T77UFJK6WG34POQGETVP7PPHDK3MXHBLMJHI",
+    "earlyRelease": {
+      "invoice": "15660153234349262012",
+      "createTx": "ef36432ca1cafb3448b7b68475bc64808be1c59750e92c79bda5b851ef162a97",
+      "fundTx": "12d979e8eda7a5d40505f4803ae2607336047e09e2b2ace047a4c90c73815938",
+      "sellerRelease": {
+        "ok": false,
+        "error": "HostError: Error(Contract, #8)"
+      },
+      "claimTx": "aed999df82988cf91ee94f57194108a6322378bd21f3721c7969e7ad794a68c2",
+      "status": [
+        "Claimed"
+      ]
+    },
+    "refundBeforeDeadline": {
+      "invoice": "374596026435699750",
+      "createTx": "731621759db397170890510f2270c1adffb45e8c1a766b427e59cba7b3446a51",
+      "fundTx": "ae19e48ed8398c547d1c06d2dd2474a3164cee6b71ec7b19d2ded5f9907bb967",
+      "sellerRefund": {
+        "ok": false,
+        "error": "HostError: Error(Contract, #8)"
+      },
+      "refundTx": "c536168ca6f78fe48c641153438373389188b2d46e9eb5fd183350ec57397a76",
+      "status": [
+        "Refunded"
+      ]
+    },
+    "autoRelease": {
+      "invoice": "11049053432813648322",
+      "createTx": "82f41ff4beb427164d63e07b6d84620eaf64043e2ebb2334477f00bb7b64e508",
+      "fundTx": "9e4e6fe753c2cc83610ddd0126f89e33909d7d549b8aebfabbae0bf7cf62ed23",
+      "releaseAfter": "1798129399",
+      "fundedAt": "1798128799",
+      "earlyAttempt": {
+        "ok": false,
+        "error": "HostError: Error(Contract, #14)"
+      },
+      "refundAfterDeadlineNote": "tested in unit tests, live after wait",
+      "autoReleaseTx": "8d3401b67458aba0c51270524887ec7dfb06f644a9e55a2a5cbf8e9ec9d139eb",
+      "finalStatus": [
+        "Claimed"
+      ]
+    },
+    "muxed": {
+      "invoice": "4807895948979677688",
+      "createTx": "aa3aac5e4f88b03841528c16048f629e8b048eb12c51948cf18fec19af07f170",
+      "w": "WB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAQQVZCPSGX6JJ7AOQS",
+      "payTx": "aa063cbc1539f3762ba4348be5003056eb88816e0f96721cbe4caf7bf1b0e66f",
+      "statusBeforeCredit": [
+        "Open"
+      ],
+      "creditTx": "a955a58074ffa98d4d2fc6f858b0a6c1a4d2e879d1cfe971bc89507898c9215d"
+    }
   }
 }

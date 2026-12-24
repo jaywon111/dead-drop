@@ -37,7 +37,7 @@ function invoice(over = {}) {
     status: "Open",
     amount: 10_000_000n,
     buyer: null,
-    refundAfter: 1_800_000_000n,
+    createdAt: 1_700_000_000n,
     ...over,
   };
 }
@@ -108,11 +108,10 @@ test("normalizeInvoice: Soroban enum shape [\"Open\"] and fields", () => {
     amount: 5n,
     buyer: null,
     seller_commitment: Buffer.alloc(32),
-    refund_after: 99n,
     commitment: Buffer.alloc(32),
-    created_at: 1n,
+    created_at: 99n,
   });
-  assert.deepEqual(v, { status: "Open", amount: 5n, buyer: null, refundAfter: 99n });
+  assert.deepEqual(v, { status: "Open", amount: 5n, buyer: null, createdAt: 99n });
   assert.equal(normalizeInvoice(null), null);
   assert.equal(normalizeInvoice({ status: ["Open"] }), null);
   assert.equal(normalizeInvoice("Open"), null);
@@ -144,10 +143,11 @@ test("decide: under/over payment never credits (no partial credit from pool)", (
 });
 
 
-test("decide: payment at/after refund_after is not credited", () => {
-  const inv = invoice({ refundAfter: 1_700_000_000n });
-  assert.equal(decide(payment({ ledgerClosedAtSec: 1_700_000_000 }), inv, ctx).action, "skip");
-  assert.equal(decide(payment({ ledgerClosedAtSec: 1_699_999_999 }), inv, ctx).action, "credit");
+test("decide: payment after 30 day pay window is not credited", () => {
+  const inv = invoice({ createdAt: 1_700_000_000n });
+  const late = 1_700_000_000 + 30 * 24 * 3600 + 1;
+  assert.equal(decide(payment({ ledgerClosedAtSec: late }), inv, ctx).action, "skip");
+  assert.equal(decide(payment({ ledgerClosedAtSec: late - 1 }), inv, ctx).action, "credit");
 });
 
 test("decide: missing invoice retries (non-terminal), never credits blind", () => {

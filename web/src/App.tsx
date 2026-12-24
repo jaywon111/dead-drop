@@ -13,13 +13,13 @@ import {
   type AssetCode,
 } from './lib/config';
 import {
+  autoReleaseInvoice,
   claimInvoice,
   connectExternalWallet,
   createInvoiceOnChain,
   decodeW,
   demoInvoiceId,
   demoSigner,
-  deployOwnVault,
   fetchInvoice,
   deriveW,
   describeError,
@@ -37,6 +37,7 @@ import {
   sha256Hex,
   toStroops,
   type Balances,
+  type OnChainInvoice,
   type ProofHit,
   type Signer,
   type TxProof,
@@ -56,7 +57,7 @@ interface Invoice {
   commitment: string;
   contractId: string;
   createdAt: number;
-  expiresAt: number;
+  windowMins: number;
   demo: boolean;
   createTx?: string;
 }
@@ -82,6 +83,37 @@ function suggestReleaseCode(): string {
 }
 
 const short = (s: string, n = 10) => (s.length > n * 2 + 1 ? `${s.slice(0, n)}…${s.slice(-n)}` : s);
+
+/* ------------------------------------------------------- release link
+   Payload carried in the release link fragment. It has the code and
+   seller payout address the buyer needs to release. It never goes to
+   a server, and release cannot work before payment. */
+interface DeliveryPacket {
+  code: string;
+  seller: string;
+  invoiceId?: string;
+  asset?: AssetCode;
+  vault?: string;
+  w?: string;
+}
+
+function encodePacketFragment(pk: DeliveryPacket): string {
+  const json = JSON.stringify(pk);
+  return btoa(String.fromCharCode(...new TextEncoder().encode(json)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodePacketFragment(raw: string): DeliveryPacket | null {
+  try {
+    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const pk = JSON.parse(new TextDecoder().decode(bytes)) as DeliveryPacket;
+    return pk && pk.code && pk.seller ? pk : null;
+  } catch {
+    return null;
+  }
+}
 
 /* ------------------------------------------------------------- fragments */
 
@@ -130,10 +162,10 @@ function BearerWarning({ context }: { context: 'create' | 'claim' }) {
     <div className="bearer" role="note">
       <span className="bearer-mark" aria-hidden="true" />
       <p>
-        <strong>{context === 'create' ? 'Put this code in your delivery.' : 'Entering the code pays the seller.'}</strong>{' '}
+        <strong>{context === 'create' ? 'One message to the buyer.' : 'Only release after delivery.'}</strong>{' '}
         {context === 'create'
-          ? 'When the buyer sees it, money releases to you automatically. Nobody can divert it. Payout only goes to the committed seller address. But do not share it before you deliver, or payment releases early.'
-          : 'The money always goes to the seller who created the invoice, never to whoever types the code. Only enter it once you have received the delivery. it cannot be undone.'}
+          ? 'After creating, copy the one message on your receipt and send it. It has the payment link and the release link. Release cannot work before payment, and only the buyer who paid can release or refund.'
+          : 'Money always goes to the seller who created the invoice. No delivery? Refund before deadline instead. If you do nothing, seller is paid automatically at deadline.'}
       </p>
     </div>
   );
@@ -176,7 +208,7 @@ function SignerPicker({
       )}
       {mode === 'demo' && (
         <p className="hint demo-warn">
-          <strong>Practice wallet. test money only.</strong> Anyone with this device can use it. Never send it real money.
+          <strong>Testnet demo.</strong> No real money.
         </p>
       )}
     </div>
@@ -208,6 +240,7 @@ export default function App() {
   const [cPass, setCPass] = useState(() => suggestReleaseCode());
   const [showPass, setShowPass] = useState(false);
   const [receiptCode, setReceiptCode] = useState<string | null>(null);
+  const [receiptSeller, setReceiptSeller] = useState<string | null>(null);
   const [showReceiptCode, setShowReceiptCode] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -226,16 +259,13 @@ export default function App() {
   const [clId, setClId] = useState('');
   const [clSeller, setClSeller] = useState('');
   const [clVault, setClVault] = useState('');
-  const [useOwnVault, setUseOwnVault] = useState(false);
-  const [ownVaults, setOwnVaults] = useState<Record<string,string>>(() => {
-    try { return JSON.parse(localStorage.getItem('dead-drop:own-vaults') ?? '{}'); } catch { return {}; }
-  });
-  const [vaultBusy, setVaultBusy] = useState(false);
   const [clPass, setClPass] = useState('');
   const [clAsset, setClAsset] = useState<AssetCode>('XLM');
-  const [claimBusy, setClaimBusy] = useState<'claim' | 'refund' | null>(null);
+  const [claimBusy, setClaimBusy] = useState<'claim' | 'refund' | 'auto' | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimResult, setClaimResult] = useState<{ hash: string; action: string } | null>(null);
+  const [packetLoaded, setPacketLoaded] = useState(false);
+  const [chainInv, setChainInv] = useState<OnChainInvoice | null>(null);
 
   /* proof */
   const [prId, setPrId] = useState('');
@@ -345,6 +375,21 @@ export default function App() {
         setPrId(d.invoiceId.toString());
       } catch { /* invalid W shows inline in PAY */ }
     }
+    const frag = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const rawPacket = frag.get('release');
+    if (rawPacket) {
+      const pk = decodePacketFragment(rawPacket);
+      if (pk) {
+        if (pk.w) setPW(pk.w);
+        if (pk.asset) { setPAsset(pk.asset); setClAsset(pk.asset); setPrAsset(pk.asset); }
+        if (pk.invoiceId) { setClId(pk.invoiceId); setPrId(pk.invoiceId); }
+        if (pk.vault) setClVault(pk.vault);
+        setClPass(pk.code);
+        setClSeller(pk.seller);
+        setPacketLoaded(true);
+        setMode('claim');
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -357,6 +402,34 @@ export default function App() {
     u.searchParams.set('asset', receipt.asset);
     return u.toString();
   }, [receipt]);
+
+  const deliveryPacket = useMemo(() => {
+    if (!receipt || !receiptCode || !receiptSeller) return null;
+    return {
+      code: receiptCode, seller: receiptSeller, invoiceId: receipt.id,
+      asset: receipt.asset, vault: receipt.contractId, w: receipt.w,
+    } as DeliveryPacket;
+  }, [receipt, receiptCode, receiptSeller]);
+
+  const releaseUrl = useMemo(() => {
+    if (!receipt || !deliveryPacket) return '';
+    const u = new URL(window.location.href);
+    u.search = '';
+    u.searchParams.set('w', receipt.w);
+    u.searchParams.set('asset', receipt.asset);
+    u.hash = `release=${encodePacketFragment(deliveryPacket)}`;
+    return u.toString();
+  }, [receipt, deliveryPacket]);
+
+  const oneMessage = useMemo(() => {
+    if (!receipt) return '';
+    return [
+      `Pay here: ${shareUrl}`,
+      `After delivery, release here: ${releaseUrl}`,
+      '',
+      `Money is held safely. Release only after you receive delivery. No delivery? Open release link and refund within ${receipt.windowMins} minutes of paying. If you do nothing, seller is paid automatically at deadline.`,
+    ].join('\n');
+  }, [receipt, shareUrl, releaseUrl]);
 
   useEffect(() => {
     if (!shareUrl) { setQr(null); return; }
@@ -402,25 +475,27 @@ export default function App() {
     try {
       toStroops(cAmount); // validate
       const minutes = Number(cMinutes);
-      if (!Number.isFinite(minutes) || minutes < 10 || minutes > 43200) throw new Error('Refund deadline must be between 10 minutes and 30 days.');
+      if (!Number.isFinite(minutes) || minutes < 10 || minutes > 43200) throw new Error('Protection window must be between 10 minutes and 30 days.');
       if (cPass.length < 8) throw new Error('Release code must be at least 8 characters.');
       const { hex, bytes } = await sha256Hex(cPass);
 
       let invoiceId: bigint;
       let createTx: string | undefined;
+      let sellerAddress = demoKp.publicKey();
       // One escrow instance per asset: the W... must encode the vault for
       // THIS asset, or payments land in the wrong contract.
-      let vaultId = useOwnVault ? (ownVaults[cAsset] ?? null) : escrowForAsset(cAsset);
-      if (useOwnVault && !vaultId) throw new Error('Deploy your own vault first, or switch to shared vault.');
+      // Automatic vault. No choice for the user to make.
+      let vaultId = escrowForAsset(cAsset);
       if (IS_DEMO_MODE) {
         invoiceId = demoInvoiceId();
         vaultId = ESCROW_CONTRACT_ID;
       } else {
         if (!vaultId) throw new Error(`No ${cAsset} escrow instance is configured.`);
         const signer = await getSigner();
+        sellerAddress = signer.address;
         const res = await createInvoiceOnChain({
           signer, amount: cAmount, asset: cAsset, commitment: bytes,
-          timelockSecs: Math.round(minutes * 60),
+          windowSecs: Math.round(minutes * 60),
           vaultId: vaultId ?? undefined,
         });
         invoiceId = res.invoiceId;
@@ -432,11 +507,12 @@ export default function App() {
       const inv: Invoice = {
         id: invoiceId.toString(), w, amount: cAmount, asset: cAsset,
         note: cNote.trim(), commitment: hex, contractId: vaultId,
-        createdAt: now, expiresAt: now + minutes * 60_000,
+        createdAt: now, windowMins: minutes,
         demo: IS_DEMO_MODE, createTx,
       };
       setReceipt(inv);
       setReceiptCode(cPass);
+      setReceiptSeller(sellerAddress);
       setShowReceiptCode(false);
       setShowPass(false);
       setCPass(suggestReleaseCode());
@@ -516,23 +592,33 @@ export default function App() {
   };
 
   /* ------------------------------------------------------------- claim */
-  const onClaim = async (action: 'claim' | 'refund') => {
+  const refreshChain = useCallback(async () => {
+    if (!/^\d+$/.test(clId.trim())) return;
+    const vault = clVault.trim() || escrowForAsset(clAsset);
+    if (!vault) return;
+    try { setChainInv(await fetchInvoice(vault, BigInt(clId.trim()))); } catch { setChainInv(null); }
+  }, [clId, clVault, clAsset]);
+  useEffect(() => { refreshChain(); }, [refreshChain]);
+
+  const onClaim = async (action: 'claim' | 'refund' | 'auto') => {
     setClaimError(null);
     setClaimResult(null);
     setClaimBusy(action);
     try {
       if (!/^\d+$/.test(clId.trim())) throw new Error('Invoice number must be a whole number.');
       const invoiceId = BigInt(clId.trim());
-      if (action === 'claim' && !clPass) throw new Error('Enter the release code from the delivery.');
+      if (action === 'claim' && !clPass) throw new Error('Open the release link from the seller, or type the release code.');
+      if ((action === 'claim' || action === 'auto') && !clSeller.trim()) throw new Error('Open the release link from the seller. It carries the payout address.');
       const signer = await getSigner();
-      if (action === 'claim' && !clSeller.trim()) throw new Error('Enter the seller payout address from the delivery. Only the buyer who paid can release.');
       const sellerAddress = clSeller.trim();
       const vaultId = clVault.trim() || undefined;
-      const res = action === 'claim'
-        ? await claimInvoice({ signer, invoiceId, releaseCode: clPass, sellerAddress, asset: clAsset, vaultId })
+      const res =
+        action === 'claim' ? await claimInvoice({ signer, invoiceId, releaseCode: clPass, sellerAddress, asset: clAsset, vaultId })
+        : action === 'auto' ? await autoReleaseInvoice({ signer, invoiceId, sellerAddress, asset: clAsset, vaultId })
         : await refundInvoice({ signer, invoiceId, asset: clAsset, vaultId });
       setClaimResult({ hash: res.hash, action });
       setPrHash(res.hash);
+      setTimeout(refreshChain, 1500);
     } catch (e) {
       setClaimError(describeError(e));
     } finally {
@@ -605,7 +691,7 @@ export default function App() {
         <h1 aria-label="Dead-Drop"><KineticWord word="DEAD-" /><KineticWord word="DROP" outline /></h1>
         <div className="masthead-row">
           <p className="lede">
-            Money held safely until delivery. Seller creates an invoice and puts a release code in the delivery. Buyer pays, sees the code, enters it. money releases to the seller. No delivery, buyer gets refunded after the deadline.
+            Money held safely until delivery. Buyer releases after delivery, or refunds before deadline if nothing arrives. Buyer does nothing, seller is paid automatically at deadline.
           </p>
           <div className="masthead-meta">
             Money <b>Test only</b><br />
@@ -620,7 +706,7 @@ export default function App() {
       <div className="ticker" aria-hidden="true">
         <div className="ticker-track">
           {[0, 1].map((n) => (
-            <span key={n}>Create invoice&nbsp;&nbsp;-&nbsp;&nbsp;Buyer pays&nbsp;&nbsp;-&nbsp;&nbsp;Code in the delivery&nbsp;&nbsp;-&nbsp;&nbsp;Buyer enters code&nbsp;&nbsp;-&nbsp;&nbsp;Seller gets paid&nbsp;&nbsp;-&nbsp;&nbsp;No delivery, refund&nbsp;&nbsp;-&nbsp;&nbsp;</span>
+            <span key={n}>Create invoice&nbsp;&nbsp;-&nbsp;&nbsp;Buyer pays&nbsp;&nbsp;-&nbsp;&nbsp;Release after delivery&nbsp;&nbsp;-&nbsp;&nbsp;No delivery, refund&nbsp;&nbsp;-&nbsp;&nbsp;Silence pays seller&nbsp;&nbsp;-&nbsp;&nbsp;</span>
           ))}
         </div>
       </div>
@@ -644,8 +730,7 @@ export default function App() {
             <section>
               <div className="section-head"><h2>Create an invoice</h2></div>
               <p className="section-sub">
-                Set the amount. We made a release code for you. put it inside your
-                delivery. Send the buyer the payment link. That is all.
+                Set the amount and protection window. Send the buyer one message with both links. That is all.
               </p>
 
               <div className="field">
@@ -668,21 +753,21 @@ export default function App() {
                     placeholder="For the logo job" maxLength={80} />
                 </div>
                 <div className="field">
-                  <label htmlFor="c-minutes">Refund buyer if not released within (minutes, 10 to 43200)</label>
+                  <label htmlFor="c-minutes">Protection window after payment (minutes, 10 to 43200)</label>
                   <input id="c-minutes" inputMode="numeric" value={cMinutes}
                     onChange={(e) => setCMinutes(e.target.value)} placeholder="4320" />
-                  <p className="hint">10 minutes minimum, 30 days maximum. 60 = 1 hour, 1440 = 1 day, 4320 = 3 days.</p>
+                  <p className="hint">Starts when buyer pays. Buyer releases after delivery or refunds before deadline. Silence auto pays you at deadline. 60 = 1 hour, 1440 = 1 day, 4320 = 3 days.</p>
                 </div>
               </div>
 
               <div className="field">
-                <label htmlFor="c-pass">Your release code. put it in your delivery</label>
+                <label htmlFor="c-pass">Release code (in the release link)</label>
                 <input id="c-pass" className="mono" type={showPass ? 'text' : 'password'}
                   value={cPass} onChange={(e) => setCPass(e.target.value)}
                   placeholder="At least 8 characters" autoComplete="off" />
                 <p className="hint">
-                  Auto generated, you can edit it. When the buyer enters this code,
-                  the money releases to you. Keep it secret until delivery.
+                  Auto generated. It rides in the release link. Release cannot
+                  work before payment, and only the buyer who paid can use it.
                 </p>
                 <div className="btn-row" style={{ marginTop: 10 }}>
                   <button type="button" className="btn btn-small"
@@ -696,42 +781,14 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="field">
-                <label>Vault privacy</label>
-                <div className="seg" role="tablist" aria-label="Vault">
-                  <button type="button" className={!useOwnVault ? 'active' : ''} onClick={() => setUseOwnVault(false)}>
-                    Shared vault (less private)
-                  </button>
-                  <button type="button" className={useOwnVault ? 'active' : ''} onClick={() => setUseOwnVault(true)}>
-                    My own vault
-                  </button>
-                </div>
+              <details className="vault-details">
+                <summary>Privacy details</summary>
                 <p className="hint">
-                  Shared vault mixes your invoices with everyone else in one contract.
-                  Your own vault keeps your deals in your contract only. Either way,
-                  amount and timing stay public, and your payout address stays hidden
-                  until release.
+                  We set up the vault for you. Each invoice gets a fresh payment
+                  address and your payout address stays hidden until release.
+                  Amount and timing stay public.
                 </p>
-                {useOwnVault && ownVaults[cAsset] && (
-                  <p className="hint">Your {cAsset} vault: <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{short(ownVaults[cAsset], 10)}</span></p>
-                )}
-                {useOwnVault && !ownVaults[cAsset] && (
-                  <button type="button" className="btn btn-block" disabled={vaultBusy}
-                    onClick={async () => {
-                      setVaultBusy(true); setCreateError(null);
-                      try {
-                        const signer = await getSigner();
-                        const r = await deployOwnVault({ signer, asset: cAsset });
-                        const next = { ...ownVaults, [cAsset]: r.contractId };
-                        setOwnVaults(next);
-                        localStorage.setItem('dead-drop:own-vaults', JSON.stringify(next));
-                      } catch (e) { setCreateError(describeError(e)); }
-                      finally { setVaultBusy(false); }
-                    }}>
-                    {vaultBusy ? <><span className="spin" /> Deploying vault</> : `Deploy my ${cAsset} vault (one click)`}
-                  </button>
-                )}
-              </div>
+              </details>
 
               <BearerWarning context="create" />
               {signerPicker}
@@ -754,7 +811,7 @@ export default function App() {
                     <ReceiptRow k="Vault" v={receipt.contractId} copy={receipt.contractId} delay={210} />
                     <ReceiptRow k="Code fingerprint (safe to share)" v={receipt.commitment} copy={receipt.commitment} delay={280} />
                     {receipt.note && <ReceiptRow k="Note" v={receipt.note} delay={350} />}
-                    <ReceiptRow k="Refund unlocks" v={new Date(receipt.expiresAt).toLocaleString()} delay={420} />
+                    <ReceiptRow k="Protection window" v={`${receipt.windowMins} minutes after payment. Silence then pays seller.`} delay={420} />
                     {receipt.createTx && (
                       <ReceiptRow k="Receipt" v={receipt.createTx} copy={receipt.createTx} accent delay={490} />
                     )}
@@ -762,22 +819,21 @@ export default function App() {
                       <div className="receipt-row" style={{ animationDelay: '520ms' }}>
                         <div className="k"><span>Release code. Hidden, reveal anytime</span><CopyBtn text={receiptCode} label="Copy code" /></div>
                         <div className="v big">{showReceiptCode ? receiptCode : '••••••••••••'}</div>
-                        <p className="hint">Put this code and your payout address inside your delivery. It is not in the share link. Reveal or copy it here anytime while this receipt is open. Only the buyer who paid can release with it, so you cannot release it yourself.</p>
+                        <p className="hint">Your payout address is {receiptSeller ? short(receiptSeller, 8) : ''}. Code and payout ride in the release link below. Only buyer who paid can release or refund, so you cannot release it yourself.</p>
                         <button type="button" className="btn btn-small" onClick={() => setShowReceiptCode((v) => !v)}>
                           {showReceiptCode ? 'Hide code' : 'Reveal code'}
                         </button>
                       </div>
                     )}
-                    <div className="receipt-row" style={{ animationDelay: '560ms' }}>
-                      <div className="k"><span>Share link + QR</span><CopyBtn text={shareUrl} label="Copy link" /></div>
-                      <div className="qr-wrap">
+                    <div className="receipt-row" style={{ animationDelay: '545ms' }}>
+                      <div className="k"><span>Send this one message to the buyer</span></div>
+                      <pre className="packet-preview">{oneMessage}</pre>
+                      <div className="btn-row" style={{ marginTop: 12 }}>
+                        <CopyBtn text={oneMessage} label="Copy one message" />
+                      </div>
+                      <div className="qr-wrap" style={{ marginTop: 14 }}>
                         {qr && <img src={qr} alt="QR code for the payment link" />}
-                        <div className="qr-side">
-                          <div className="v" style={{ marginBottom: 10 }}>{shareUrl}</div>
-                          Send the link or QR to the buyer. It opens ready to pay.
-                          It does <strong>not</strong> contain your release code, amount, or payout address.
-                          Put the code and your payout address inside your delivery only.
-                        </div>
+                        <div className="qr-side">QR opens the payment link. The message above has both links, payment first, release second.</div>
                       </div>
                     </div>
                   </div>
@@ -785,10 +841,9 @@ export default function App() {
               )}
               {receipt && (
                 <div className="notice warn">
-                  Your release code is hidden on the receipt above. Reveal or copy
-                  it anytime while this page is open. It is not saved after you
-                  leave, so copy it into your delivery. Lose it and the buyer is
-                  refunded after the deadline.
+                  Send the one message above now. If the buyer never releases
+                  and never refunds, you are paid automatically when the
+                  protection window ends.
                   
                 </div>
               )}
@@ -856,16 +911,22 @@ export default function App() {
                 </div>
               )}
               {payResult && (
-                <div className="field" style={{ marginTop: 18 }}>
-                  <label htmlFor="pay-release-code">Release code from the delivery</label>
-                  <input id="pay-release-code" className="mono" type="password" value={clPass}
-                    onChange={(e) => setClPass(e.target.value)} placeholder="e.g. velvet-harbor-cipher-1234"
-                    autoComplete="off" />
-                  <label htmlFor="pay-seller" style={{ marginTop: 12 }}>Seller payout address (from the delivery)</label>
-                  <input id="pay-seller" className="mono" value={clSeller}
-                    onChange={(e) => setClSeller(e.target.value)} placeholder="G... from the delivery"
-                    spellCheck={false} autoComplete="off" />
-                  <p className="hint">Only the wallet that paid can release. If payment is still being credited, wait a moment and retry.</p>
+                <div style={{ marginTop: 18 }}>
+                  <p className="hint">{packetLoaded ? 'Release details loaded from your link.' : 'Got delivery? Open the release link the seller sent, or type the code below.'}</p>
+                  <details className="vault-details">
+                    <summary>Type it manually instead</summary>
+                    <div className="field">
+                      <label htmlFor="pay-release-code">Release code</label>
+                      <input id="pay-release-code" className="mono" type="password" value={clPass}
+                        onChange={(e) => setClPass(e.target.value)} placeholder="e.g. velvet-harbor-cipher-1234"
+                        autoComplete="off" />
+                      <label htmlFor="pay-seller" style={{ marginTop: 12 }}>Seller payout address</label>
+                      <input id="pay-seller" className="mono" value={clSeller}
+                        onChange={(e) => setClSeller(e.target.value)} placeholder="G... from the release link"
+                        spellCheck={false} autoComplete="off" />
+                    </div>
+                  </details>
+                  <p className="hint">Only wallet that paid can release or refund. No delivery? Use Release tab to refund before deadline.</p>
                   <button type="button" className="btn btn-primary" onClick={() => onClaim('claim')}
                     disabled={claimBusy !== null}>
                     {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release payment →'}
@@ -888,9 +949,9 @@ export default function App() {
             <section>
               <div className="section-head"><h2>Release payment</h2></div>
               <p className="section-sub">
-                Got your delivery? Sign with the wallet that paid, enter the release code inside it. The money
-                goes to the seller automatically. No delivery by the deadline?
-                Refund the buyer instead.
+                Open release link seller sent. Release after delivery, refund
+                before deadline if nothing arrived, or do nothing and seller
+                is paid automatically at deadline.
               </p>
 
               <div className="field-row">
@@ -908,30 +969,38 @@ export default function App() {
                 </div>
               </div>
               <p className="hint">Pick the money type on the invoice.</p>
-              <div className="field">
-                <label htmlFor="cl-pass">Release code from the delivery</label>
-                <input id="cl-pass" className="mono" type="password" value={clPass}
-                  onChange={(e) => setClPass(e.target.value)} placeholder="e.g. velvet-harbor-cipher-1234"
-                  autoComplete="off" />
-                <p className="hint">Wrong code, no release. Right code, seller gets paid instantly.</p>
-              </div>
-
-              <div className="field">
-                <label htmlFor="cl-seller">Seller payout address (from the delivery)</label>
-                <input id="cl-seller" className="mono" value={clSeller}
-                  onChange={(e) => setClSeller(e.target.value)} placeholder="G... from the delivery"
-                  spellCheck={false} autoComplete="off" />
-                <p className="hint">
-                  Hidden on chain until now. The contract checks it against the
-                  hash stored at creation, so money can only go to that address.
-                </p>
-              </div>
-              <div className="field">
-                <label htmlFor="cl-vault">Vault address</label>
-                <input id="cl-vault" className="mono" value={clVault}
-                  onChange={(e) => setClVault(e.target.value)} placeholder="C... filled from payment link"
-                  spellCheck={false} autoComplete="off" />
-              </div>
+              {chainInv && (
+                <div className="notice" role="status">
+                  Status: <strong>{chainInv.status}</strong>
+                  {chainInv.releaseAfter && <> · Auto release to seller: {new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}</>}
+                </div>
+              )}
+              <p className="hint">{packetLoaded ? 'Release details loaded from your link.' : 'Release link fills code and payout for you. Manual entry is below.'}</p>
+              <details className="vault-details">
+                <summary>Type it manually instead</summary>
+                <div className="field">
+                  <label htmlFor="cl-pass">Release code</label>
+                  <input id="cl-pass" className="mono" type="password" value={clPass}
+                    onChange={(e) => setClPass(e.target.value)} placeholder="e.g. velvet-harbor-cipher-1234"
+                    autoComplete="off" />
+                </div>
+                <div className="field">
+                  <label htmlFor="cl-seller">Seller payout address</label>
+                  <input id="cl-seller" className="mono" value={clSeller}
+                    onChange={(e) => setClSeller(e.target.value)} placeholder="G... from the release link"
+                    spellCheck={false} autoComplete="off" />
+                  <p className="hint">
+                    Hidden on chain until now. The contract checks it against the
+                    hash stored at creation, so money can only go to that address.
+                  </p>
+                </div>
+                <div className="field">
+                  <label htmlFor="cl-vault">Vault address</label>
+                  <input id="cl-vault" className="mono" value={clVault}
+                    onChange={(e) => setClVault(e.target.value)} placeholder="C... filled from payment link"
+                    spellCheck={false} autoComplete="off" />
+                </div>
+              </details>
 
               <BearerWarning context="claim" />
               {signerPicker}
@@ -939,17 +1008,22 @@ export default function App() {
               <div className="btn-row">
                 <button type="button" className="btn btn-primary" style={{ width: 'auto' }}
                   onClick={() => onClaim('claim')} disabled={claimBusy !== null}>
-                  {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release payment →'}
+                  {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release after delivery'}
+                </button>
+                <button type="button" className="btn" onClick={() => onClaim('auto')}
+                  disabled={claimBusy !== null}>
+                  {claimBusy === 'auto' ? <><span className="spin" /> Paying seller</> : 'Auto release to seller'}
                 </button>
                 <button type="button" className="btn" onClick={() => onClaim('refund')}
                   disabled={claimBusy !== null}>
                   {claimBusy === 'refund' ? <><span className="spin" /> Refunding</> : 'Refund buyer'}
                 </button>
               </div>
+              <p className="hint">Refund before deadline if no delivery. After deadline refund closes and auto release pays seller.</p>
               {claimError && <div className="notice error" role="alert">{claimError}</div>}
               {claimResult && (
                 <div className="notice ok" role="status">
-                  {claimResult.action === 'claim' ? 'Released. seller paid' : 'Refunded to buyer'}.<br />
+                  {claimResult.action === 'claim' || claimResult.action === 'auto' ? 'Seller paid' : claimResult.action === 'refund' ? 'Refunded to buyer' : 'Done'}.<br />
                   <span className="hash-live">{claimResult.hash}</span><br />
                   <a href={labTxUrl(claimResult.hash)} target="_blank" rel="noreferrer">Stellar Lab ↗</a>{' '}
                   <a href={expertTxUrl(claimResult.hash)} target="_blank" rel="noreferrer">Stellar Expert ↗</a>
@@ -962,7 +1036,7 @@ export default function App() {
             <div>
               
               <h4>1 · Create</h4>
-              <p>Seller sets amount, gets a payment link and a release code to put in the delivery.</p>
+              <p>Seller sets amount and window, sends buyer one message with payment and release links.</p>
             </div>
             <div>
               
@@ -972,7 +1046,7 @@ export default function App() {
             <div>
               
               <h4>3 · Release</h4>
-              <p>Buyer enters the code from the delivery, seller gets paid. No code by deadline, buyer refunded.</p>
+              <p>Release after delivery. No delivery, refund before deadline. Silence pays seller.</p>
             </div>
           </div>
         </main>
@@ -986,7 +1060,7 @@ export default function App() {
             </p>
             <div className="bearer bearer-small" role="note">
               <span className="bearer-mark" aria-hidden="true" />
-              <p><strong>Practice wallet.</strong> Test money only, anyone with this device can use it. Never send it real money.</p>
+              <p><strong>Testnet demo.</strong> No real money.</p>
             </div>
             <div className="kv"><span className="k">Practice address</span>
               <span className="v">{short(demoKp.publicKey(), 12)} <CopyBtn text={demoKp.publicKey()} /></span></div>

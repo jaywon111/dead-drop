@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dead-drop CLI — SEP-23 muxed contract addresses, SAC payments, and
+ * dead-drop CLI - SEP-23 muxed contract addresses, SAC payments, and
  * Dead-Drop escrow calls on Stellar **testnet**.
  *
  * Plain argv parsing (no CLI framework). Secrets may also be supplied via
@@ -26,6 +26,7 @@ import {
   parseAsset,
   payMuxed,
   refundInvoice,
+  autoReleaseInvoice,
   fundInvoice,
   adminCreditMuxed,
   toJson,
@@ -37,7 +38,7 @@ import {
   type MuxedTransfer,
 } from "./stellar.js";
 
-const HELP = `dead-drop — Dead-Drop escrow CLI (Stellar testnet only)
+const HELP = `dead-drop - Dead-Drop escrow CLI (Stellar testnet only)
 
 Usage: dead-drop <command> [args] [--rpc <url>] [--json]
 
@@ -53,10 +54,10 @@ Payments:
                                       --amount is in asset units (7 dp max);
                                       or use --amount-stroops <int>.
 
-Escrow contract (create_invoice / claim_invoice / refund_invoice / get_invoice):
+Escrow contract (create / claim / refund / auto-release / get):
   create --contract C... --secret S... --amount-stroops <int>
          (--commitment <64-hex> | --release-code <text>)
-         (--refund-after <unix-seconds> | --refund-in <seconds-from-now>)
+         --window <protection-window-seconds, 600 to 2592000>
          [--seller G...] [--id <u64>]  Seller payout defaults to signer,
                                       stored only as a hash. Id is random
                                       unless --id is given.
@@ -67,6 +68,7 @@ Escrow contract (create_invoice / claim_invoice / refund_invoice / get_invoice):
                                       Only the buyer who paid can release.
                                       Secret must be that buyer. Pays seller.
   refund --contract C... --secret S... --id <invoice_id>
+                                      Buyer only, before deadline.
   get    --contract C... --id <invoice_id> [--source G... | --secret S...]
                                       Read-only (simulation only, no tx sent).
 
@@ -307,7 +309,7 @@ async function main(argv: string[]): Promise<number> {
     case "create-invoice": {
       checkFlags(args, [
         "contract", "secret", "seller", "amount", "amount-stroops",
-        "commitment", "release-code", "passphrase", "refund-after", "refund-in", "id",
+        "commitment", "release-code", "passphrase", "window", "refund-in", "id",
       ]);
       const secret = secretOf(args);
       const seller = flag(args, "seller") ?? Keypair.fromSecret(secret).publicKey();
@@ -322,15 +324,11 @@ async function main(argv: string[]): Promise<number> {
         throw new Error("create requires exactly one of --commitment <64-hex> or --release-code <text>");
       }
       const commitmentHex = commitmentFlag ?? hashPassphrase(passphrase!);
-      const refundAfterText = flag(args, "refund-after");
-      const refundInText = flag(args, "refund-in");
-      if ((refundAfterText === undefined) === (refundInText === undefined)) {
-        throw new Error("create requires exactly one of --refund-after <unix-seconds> or --refund-in <seconds>");
+      const windowText = flag(args, "window", "refund-in");
+      if (windowText === undefined) {
+        throw new Error("create requires --window <protection window seconds, 600 to 2592000>");
       }
-      const refundAfter =
-        refundAfterText !== undefined
-          ? parseU64(refundAfterText, "refund-after")
-          : BigInt(Math.floor(Date.now() / 1000)) + parseU64(refundInText!, "refund-in");
+      const windowSecs = parseU64(windowText, "window");
       const result = await createInvoice({
         contractId: contractOf(args),
         secret,
@@ -338,7 +336,7 @@ async function main(argv: string[]): Promise<number> {
         invoiceId: flag(args, "id") ? parseU64(flag(args, "id")!, "id") : undefined,
         amountStroops,
         commitmentHex,
-        refundAfter,
+        windowSecs,
         opts: clientOpts(args),
       });
       printInvokeResult("create_invoice", result, json);
@@ -477,7 +475,7 @@ async function main(argv: string[]): Promise<number> {
       if (matches.length === 0) {
         console.error(
           `no transfer event with to_muxed_id=${invoiceId} from SAC ${sacId} ` +
-            `in ledgers ${scannedFrom}..${scannedTo} (${pages} page(s) scanned${truncated ? ", page cap hit — increase --max-pages" : ""}). ` +
+            `in ledgers ${scannedFrom}..${scannedTo} (${pages} page(s) scanned${truncated ? ", page cap hit - increase --max-pages" : ""}). ` +
             `Widen with --start-ledger/--lookback/--max-pages, or check --contract is the SAC, not the escrow.`,
         );
         return 1;
@@ -489,7 +487,7 @@ async function main(argv: string[]): Promise<number> {
     case "demo-wallet": {
       checkFlags(args, []);
       const wallet = await demoWallet();
-      console.log("WARNING: testnet only — this secret controls worthless test XLM. Never reuse it on mainnet.");
+      console.log("WARNING: testnet only - this secret controls worthless test XLM. Never reuse it on mainnet.");
       console.log(`public: ${wallet.publicKey}`);
       console.log(`secret: ${wallet.secret}`);
       return 0;

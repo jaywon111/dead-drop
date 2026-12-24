@@ -14,12 +14,13 @@
  * emits a transfer event whose data carries `to_muxed_id`, which is how the
  * Proof panel (and the escrow contract) attributes a payment to an invoice.
  *
- * Deployed escrow interface v4 (one contract instance per asset):
+ * Deployed escrow interface v6 simple (one contract instance per asset):
  *   create_invoice(random_id: u64, seller_commitment: BytesN<32>,
- *                  amount: i128, commitment: BytesN<32>, refund_after: u64)
+ *                  amount: i128, commitment: BytesN<32>, window_secs: u64)
  *   fund_invoice(buyer: Address, invoice_id: u64)
  *   claim_invoice(buyer: Address, invoice_id: u64, preimage: Bytes, seller: Address)
- *   refund_invoice(invoice_id: u64)
+ *   refund_invoice(buyer, invoice_id) before deadline
+ *   auto_release_invoice(invoice_id, seller) after deadline
  * Seller address is stored only as SHA-256("dead-drop-seller-v1:" +
  * strkey) and revealed at claim. Invoice ids are crypto random.
  * Amount, timing, vault and buyer payment stay public. See README.
@@ -63,7 +64,7 @@ import {
 export { IS_DEMO_MODE, ESCROW_CONTRACT_ID, assetForEscrow, escrowForAsset };
 export type { AssetCode };
 
-const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice' } as const;
+const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice', autoRelease: 'auto_release_invoice' } as const;
 
 export const server = new rpc.Server(RPC_URL);
 
@@ -234,7 +235,7 @@ export function fromStroops(stroops: bigint): string {
   return `${neg ? '-' : ''}${whole}${frac ? `.${frac}` : ''}`;
 }
 
-/** SAC contract id, always derived — never hardcoded. */
+/** SAC contract id, always derived - never hardcoded. */
 export function sacId(asset: AssetCode): string {
   const a = asset === 'XLM' ? Asset.native() : new Asset('USDC', USDC_ISSUER);
   return a.contractId(NETWORK_PASSPHRASE);
@@ -269,7 +270,7 @@ export function demoSigner(keypair: Keypair): Signer {
  * (verified against the installed package type definitions):
  *
  * 1. Freighter via the official `@stellar/freighter-api` package (v6).
- *    There is NO `window.freighterApi` global to call — an earlier version
+ *    There is NO `window.freighterApi` global to call - an earlier version
  *    of this file invented one, so Freighter connect could never have
  *    worked. The package talks to the extension over postMessage; every
  *    call resolves `{ ..., error? }` instead of throwing, so `error` must
@@ -282,7 +283,7 @@ export function demoSigner(keypair: Keypair): Signer {
  *    once, then `authModal()` opens the picker and resolves the address,
  *    and `signTransaction(xdr, { networkPassphrase, address })` signs.
  *    (V1's `new StellarWalletsKit({ network: 'TESTNET' })` + `openModal({})`
- *    shape — what this file used before — does not exist in v2 and the
+ *    shape - what this file used before - does not exist in v2 and the
  *    package was not even installed, so it always fell through.)
  *
  * Order: if Freighter is installed, use it directly (one prompt, no
@@ -388,7 +389,7 @@ export function loadOrCreateDemoWallet(): Keypair {
     try {
       return Keypair.fromSecret(existing);
     } catch {
-      /* corrupted entry — replace below */
+      /* corrupted entry - replace below */
     }
   }
   const kp = Keypair.random();
@@ -497,7 +498,9 @@ export function describeError(e: unknown): string {
   if (/fetch|network|ECONN|timeout|503|502|429/i.test(raw)) return 'Network unreachable. Retry in a moment.';
   if (/InvalidPreimage|Error\(Contract, #5\)/i.test(raw)) return 'Wrong release code. Check the code in the delivery and retry.';
   if (/InvalidStatus|Error\(Contract, #4\)/i.test(raw)) return 'This invoice is not ready for that. It may be unpaid, already released, or refunded.';
-  if (/BuyerMismatch|Error\(Contract, #8\)/i.test(raw)) return 'Only the buyer who paid can release this. Sign in with the wallet that paid.';
+  if (/BuyerMismatch|Error\(Contract, #8\)/i.test(raw)) return 'Only the buyer who paid can do this. Sign in with the wallet that paid.';
+  if (/RefundTooLate|Error\(Contract, #13\)/i.test(raw)) return 'Too late to refund. Deadline passed, payment auto releases to seller.';
+  if (/AutoReleaseTooEarly|Error\(Contract, #14\)/i.test(raw)) return 'Too early. Auto release opens when the protection window ends.';
   if (/InvalidSeller|Error\(Contract, #11\)/i.test(raw)) return 'That payout address does not match this invoice. Check the address in the delivery.';
   if (/InvoiceExists|Error\(Contract, #10\)/i.test(raw)) return 'Invoice number clash. Retry, a new random number will be used.';
   if (/RefundTooEarly|Error\(Contract, #6\)/i.test(raw)) return 'Too early to refund. The deadline has not passed yet.';
@@ -523,7 +526,7 @@ export async function payInvoice(opts: {
   const decoded = decodeW(opts.w); // validate checksum before touching the network
   // Vault check: the W... encodes WHICH escrow contract receives the money,
   // and each escrow instance only ever pays out its own asset. Paying USDC
-  // into the XLM vault (or vice versa) strands the payment — the invoice
+  // into the XLM vault (or vice versa) strands the payment - the invoice
   // in the other vault can never be credited with it. Refuse up front.
   const vaultAsset = assetForEscrow(decoded.contractId);
   if (vaultAsset && vaultAsset !== opts.asset) {
@@ -558,7 +561,7 @@ function requireEscrow(action: string, asset: AssetCode): string {
   if (!contractId) {
     throw new Error(
       `${action}: no ${asset} escrow instance is configured ` +
-        `(VITE_ESCROW_CONTRACT_ID_${asset}). One escrow instance holds one asset — ` +
+        `(VITE_ESCROW_CONTRACT_ID_${asset}). One escrow instance holds one asset - ` +
         `refusing to use the other asset's vault.`,
     );
   }
@@ -583,7 +586,7 @@ export async function createInvoiceOnChain(opts: {
   amount: string;
   asset: AssetCode;
   commitment: Uint8Array;
-  timelockSecs: number;
+  windowSecs: number;
   vaultId?: string;
   sellerAddress?: string;
 }): Promise<{ invoiceId: bigint; hash: string; contractId: string }> {
@@ -595,7 +598,7 @@ export async function createInvoiceOnChain(opts: {
     nativeToScVal(sellerCommitment, { type: 'bytes' }),
     nativeToScVal(toStroops(opts.amount), { type: 'i128' }),
     nativeToScVal(opts.commitment, { type: 'bytes' }),
-    nativeToScVal(BigInt(Math.floor(Date.now()/1000) + opts.timelockSecs), { type: 'u64' }),
+    nativeToScVal(BigInt(opts.windowSecs), { type: 'u64' }),
   ]);
   return { invoiceId, hash: res.hash, contractId };
 }
@@ -650,7 +653,10 @@ export async function fetchVaultToken(contractId: string): Promise<string> {
 export interface OnChainInvoice {
   amountStroops: bigint;
   status: string;
-  refundAfter: bigint;
+  windowSecs: bigint;
+  fundedAt: bigint | null;
+  releaseAfter: bigint | null;
+  buyer: string | null;
 }
 
 export async function fetchInvoice(contractId: string, invoiceId: bigint): Promise<OnChainInvoice> {
@@ -660,10 +666,14 @@ export async function fetchInvoice(contractId: string, invoiceId: bigint): Promi
   if (!v || typeof v.amount !== 'bigint') throw new Error('Invoice not found on chain.');
   const raw = v.status;
   const status = Array.isArray(raw) ? String(raw[0]) : String(raw);
+  const optBig = (x: unknown): bigint | null => (typeof x === 'bigint' ? x : null);
   return {
     amountStroops: v.amount,
     status,
-    refundAfter: typeof v.refund_after === 'bigint' ? v.refund_after : 0n,
+    windowSecs: typeof v.window_secs === 'bigint' ? v.window_secs : 0n,
+    fundedAt: optBig(v.funded_at),
+    releaseAfter: optBig(v.release_after),
+    buyer: typeof v.buyer === 'string' ? v.buyer : null,
   };
 }
 
@@ -694,7 +704,19 @@ export async function refundInvoice(opts: {
 }): Promise<InvokeResult> {
   const contractId = opts.vaultId ?? requireEscrow('Refund', opts.asset ?? 'XLM');
   return invoke(opts.signer, contractId, ESCROW_FNS.refund, [
+    new Address(opts.signer.address).toScVal(),
     nativeToScVal(opts.invoiceId, { type: 'u64' }),
+  ]);
+}
+
+export async function autoReleaseInvoice(opts: {
+  signer: Signer; invoiceId: bigint; sellerAddress: string;
+  asset?: AssetCode; vaultId?: string;
+}): Promise<InvokeResult> {
+  const contractId = opts.vaultId ?? requireEscrow('Auto release', opts.asset ?? 'XLM');
+  return invoke(opts.signer, contractId, ESCROW_FNS.autoRelease, [
+    nativeToScVal(opts.invoiceId, { type: 'u64' }),
+    new Address(opts.sellerAddress.trim().toUpperCase()).toScVal(),
   ]);
 }
 
@@ -732,7 +754,7 @@ export async function findPaymentProof(opts: {
   const latest = await server.getLatestLedger();
   const latestLedger = latest.sequence;
   const sac = sacId(opts.asset);
-  // SAC transfer topics are [transfer, from, to, asset] — FOUR positions.
+  // SAC transfer topics are [transfer, from, to, asset] - FOUR positions.
   // A filter must specify all four or it matches nothing (verified live).
   // Pinning topic[2] to the escrow contract makes the scan selective.
   // Chunks stay <=8000 ledgers: wider (or parallel) getEvents calls trip the
@@ -754,7 +776,7 @@ export async function findPaymentProof(opts: {
 
   // Descending chunks, sequential: recent payments surface first, and we
   // stop once a chunk yields a hit (older partial payments are not
-  // enumerated — verify those by tx hash).
+  // enumerated - verify those by tx hash).
   let actuallyScannedFrom = latestLedger;
   for (let chunkEnd = latestLedger + 1; chunkEnd > scannedFromLedger; chunkEnd -= chunkLedgers) {
     const chunkStart = Math.max(scannedFromLedger, chunkEnd - chunkLedgers);

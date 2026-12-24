@@ -188,3 +188,7 @@ footer code{color:var(--ink);word-break:break-all}
  .live-strip{padding:10px 0}
  .col-main{padding-top:16px}
 }
+.vault-details{margin:4px 0 18px}
+.vault-details summary{cursor:pointer;color:var(--muted);font-size:13px}
+.vault-details .hint{font-size:13px;color:var(--muted);margin-top:8px;line-height:1.55;max-width:56ch}
+.packet-preview{font-family:var(--mono);font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line);padding:14px;margin:12px 0 0;color:var(--ink)}

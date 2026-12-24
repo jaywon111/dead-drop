@@ -87,7 +87,7 @@
               "function_name": "admin_credit_muxed_payment",
               "args": [
                 {
-                  "u64": "9000102947"
+                  "u64": "9000126704"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
@@ -113,7 +113,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "u64": "9000102947"
+                  "u64": "9000126704"
                 },
                 {
                   "bytes": "646561642d64726f702d746573742d707265696d6167652d30313233343536373839616263646566"
@@ -276,7 +276,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000102947"
+                    "u64": "9000126704"
                   }
                 ]
               },
@@ -317,7 +317,15 @@
                   },
                   {
                     "key": {
-                      "symbol": "refund_after"
+                      "symbol": "funded_at"
+                    },
+                    "val": {
+                      "u64": "1700000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "release_after"
                     },
                     "val": {
                       "u64": "1700003600"
@@ -341,6 +349,14 @@
                           "symbol": "Claimed"
                         }
                       ]
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
                     }
                   }
                 ]

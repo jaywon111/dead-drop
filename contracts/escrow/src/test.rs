@@ -1,6 +1,6 @@
 //! Unit tests against the Soroban test host with a mock Stellar Asset
 //! Contract. All authorizations are mocked (`mock_all_auths`), so these
-//! tests verify state transitions, balances, and error codes — they do NOT
+//! tests verify state transitions, balances, and error codes - they do NOT
 //! verify that the right parties signed. Auth-tree behaviour needs a
 //! separate test (or manual testnet run) without mocked auths.
 
@@ -73,7 +73,7 @@ fn random_id() -> u64 {
     NEXT_TEST_ID.fetch_add(7_919, core::sync::atomic::Ordering::SeqCst)
 }
 
-/// Create an invoice refundable one hour from `NOW`, random style id.
+/// Create an invoice with a one hour protection window, random style id.
 fn create(env: &Env, fx: &Fixture) -> u64 {
     let id = random_id();
     client(env, fx).create_invoice(
@@ -81,7 +81,7 @@ fn create(env: &Env, fx: &Fixture) -> u64 {
         &seller_commitment(env, fx),
         &AMOUNT,
         &commitment(env),
-        &(NOW + 3_600),
+        &3_600,
     )
 }
 
@@ -98,7 +98,9 @@ fn create_invoice_uses_caller_random_id_and_hides_seller() {
     assert_eq!(invoice.buyer, None);
     assert_eq!(invoice.amount, AMOUNT);
     assert_eq!(invoice.commitment, commitment(&env));
-    assert_eq!(invoice.refund_after, NOW + 3_600);
+    assert_eq!(invoice.window_secs, 3_600);
+    assert_eq!(invoice.funded_at, None);
+    assert_eq!(invoice.release_after, None);
     assert_eq!(invoice.status, Status::Open);
     assert_eq!(invoice.created_at, NOW);
     assert_eq!(escrow.token(), fx.token_id);
@@ -106,50 +108,50 @@ fn create_invoice_uses_caller_random_id_and_hides_seller() {
 
     // Duplicate id and id 0 rejected.
     assert_eq!(
-        escrow.try_create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 3_600)),
+        escrow.try_create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600),
         Err(Ok(Error::InvoiceExists))
     );
     assert_eq!(
-        escrow.try_create_invoice(&0, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 3_600)),
+        escrow.try_create_invoice(&0, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600),
         Err(Ok(Error::InvalidId))
     );
 }
 
 #[test]
-fn create_invoice_rejects_bad_amount_and_past_refund_time() {
+fn create_invoice_rejects_bad_amount_and_bad_window() {
     let env = Env::default();
     let fx = setup(&env);
     let escrow = client(&env, &fx);
 
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &0, &commitment(&env), &(NOW + 3_600)),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &0, &commitment(&env), &3_600),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &-5, &commitment(&env), &(NOW + 3_600)),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &-5, &commitment(&env), &3_600),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &NOW),
-        Err(Ok(Error::InvalidRefundTime))
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &0),
+        Err(Ok(Error::InvalidWindow))
     );
     // Too short: under 10 minutes.
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 599)),
-        Err(Ok(Error::InvalidRefundTime))
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &599),
+        Err(Ok(Error::InvalidWindow))
     );
     // Exactly 10 minutes is allowed.
     assert!(escrow
-        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 600))
+        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &600)
         .is_ok());
     // Too long: over 30 days. Crazy lockups are rejected.
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 30 * 24 * 3_600 + 1)),
-        Err(Ok(Error::InvalidRefundTime))
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600 + 1)),
+        Err(Ok(Error::InvalidWindow))
     );
     // Exactly 30 days is allowed.
     assert!(escrow
-        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(NOW + 30 * 24 * 3_600))
+        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600))
         .is_ok());
 }
 
@@ -193,9 +195,17 @@ fn fund_invoice_enforces_deadline() {
     let fx = setup(&env);
     let escrow = client(&env, &fx);
     let id = create(&env, &fx);
-    env.ledger().set_timestamp(NOW + 3_600);
+    // Funding a day later is fine; the window starts at funding.
+    env.ledger().set_timestamp(NOW + 86_400);
+    escrow.fund_invoice(&fx.buyer, &id);
+    let invoice = escrow.get_invoice(&id);
+    assert_eq!(invoice.funded_at, Some(NOW + 86_400));
+    assert_eq!(invoice.release_after, Some(NOW + 86_400 + 3_600));
+    // Funding after the 30 day pay window is rejected.
+    let id2 = create(&env, &fx);
+    env.ledger().set_timestamp(NOW + 86_400 + 30 * 24 * 3_600 + 1);
     assert_eq!(
-        escrow.try_fund_invoice(&fx.buyer, &id),
+        escrow.try_fund_invoice(&fx.buyer, &id2),
         Err(Ok(Error::FundingExpired))
     );
 }
@@ -248,7 +258,7 @@ fn claim_with_correct_code_pays_seller_not_caller() {
     );
     env.ledger().set_timestamp(NOW + 7_200);
     assert_eq!(
-        escrow.try_refund_invoice(&id),
+        escrow.try_refund_invoice(&fx.buyer, &id),
         Err(Ok(Error::InvalidStatus))
     );
 }
@@ -271,54 +281,80 @@ fn claim_with_wrong_seller_address_fails() {
 }
 
 #[test]
-fn refund_before_timelock_fails() {
-    let env = Env::default();
-    let fx = setup(&env);
-    let escrow = client(&env, &fx);
-    let id = create(&env, &fx);
-    escrow.fund_invoice(&fx.buyer, &id);
-
-    assert_eq!(
-        escrow.try_refund_invoice(&id),
-        Err(Ok(Error::RefundTooEarly))
-    );
-    env.ledger().set_timestamp(NOW + 3_599);
-    assert_eq!(
-        escrow.try_refund_invoice(&id),
-        Err(Ok(Error::RefundTooEarly))
-    );
-    assert_eq!(escrow.get_invoice(&id).status, Status::Funded);
-}
-
-#[test]
-fn refund_after_timelock_returns_funds_to_buyer() {
+fn auto_release_pays_seller_after_window_silence_is_acceptance() {
     let env = Env::default();
     let fx = setup(&env);
     let escrow = client(&env, &fx);
     let token = token_client(&env, &fx);
     let id = create(&env, &fx);
     escrow.fund_invoice(&fx.buyer, &id);
-    assert_eq!(token.balance(&fx.buyer), BUYER_BALANCE - AMOUNT);
-
-    // Boundary: refund is allowed exactly at refund_after.
-    env.ledger().set_timestamp(NOW + 3_600);
-    escrow.refund_invoice(&id);
-
-    assert_eq!(escrow.get_invoice(&id).status, Status::Refunded);
-    assert_eq!(token.balance(&fx.buyer), BUYER_BALANCE);
-    assert_eq!(token.balance(&fx.contract_id), 0);
-
-    // Terminal: no second refund, no claim after refund.
+    // Too early rejected.
     assert_eq!(
-        escrow.try_refund_invoice(&id),
+        escrow.try_auto_release_invoice(&id, &fx.seller),
+        Err(Ok(Error::AutoReleaseTooEarly))
+    );
+    env.ledger().set_timestamp(NOW + 3_600);
+    assert_eq!(
+        escrow.try_auto_release_invoice(&id, &fx.recipient),
+        Err(Ok(Error::InvalidSeller))
+    );
+    // Boundary: exactly at release_after, anyone can trigger, seller paid.
+    escrow.auto_release_invoice(&id, &fx.seller);
+    assert_eq!(escrow.get_invoice(&id).status, Status::Claimed);
+    assert_eq!(token.balance(&fx.seller), AMOUNT);
+    assert_eq!(token.balance(&fx.contract_id), 0);
+    // Terminal.
+    assert_eq!(
+        escrow.try_auto_release_invoice(&id, &fx.seller),
         Err(Ok(Error::InvalidStatus))
     );
     assert_eq!(
-        escrow.try_claim_invoice(&fx.buyer, &id, &preimage(&env), &fx.seller),
+        escrow.try_refund_invoice(&fx.buyer, &id),
         Err(Ok(Error::InvalidStatus))
     );
 }
 
+#[test]
+fn buyer_refunds_before_deadline_if_no_delivery() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    let id = create(&env, &fx);
+    escrow.fund_invoice(&fx.buyer, &id);
+    // Only buyer can refund.
+    assert_eq!(
+        escrow.try_refund_invoice(&fx.seller, &id),
+        Err(Ok(Error::BuyerMismatch))
+    );
+    escrow.refund_invoice(&fx.buyer, &id);
+    assert_eq!(escrow.get_invoice(&id).status, Status::Refunded);
+    assert_eq!(token.balance(&fx.buyer), BUYER_BALANCE);
+    assert_eq!(token.balance(&fx.seller), 0);
+    assert_eq!(token.balance(&fx.contract_id), 0);
+    // Terminal.
+    assert_eq!(
+        escrow.try_auto_release_invoice(&id, &fx.seller),
+        Err(Ok(Error::InvalidStatus))
+    );
+}
+
+#[test]
+fn refund_too_late_after_deadline_auto_release_wins() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    let id = create(&env, &fx);
+    escrow.fund_invoice(&fx.buyer, &id);
+    env.ledger().set_timestamp(NOW + 3_600);
+    assert_eq!(
+        escrow.try_refund_invoice(&fx.buyer, &id),
+        Err(Ok(Error::RefundTooLate))
+    );
+    escrow.auto_release_invoice(&id, &fx.seller);
+    assert_eq!(token.balance(&fx.seller), AMOUNT);
+}
 
 #[test]
 fn seller_cannot_release_own_invoice_direct_fund() {

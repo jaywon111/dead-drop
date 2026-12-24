@@ -63,7 +63,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "u64": "9000095028"
+                  "u64": "9000118785"
                 }
               ]
             }
@@ -203,7 +203,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000095028"
+                    "u64": "9000118785"
                   }
                 ]
               },
@@ -244,7 +244,15 @@
                   },
                   {
                     "key": {
-                      "symbol": "refund_after"
+                      "symbol": "funded_at"
+                    },
+                    "val": {
+                      "u64": "1700000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "release_after"
                     },
                     "val": {
                       "u64": "1700003600"
@@ -268,6 +276,14 @@
                           "symbol": "Funded"
                         }
                       ]
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
                     }
                   }
                 ]

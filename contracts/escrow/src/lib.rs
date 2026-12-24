@@ -4,7 +4,7 @@
 //! by a plain `u64` id in persistent storage. A muxed (`M...`) address is
 //! NEVER used as a storage key: per CAP-0084 the host rejects muxed
 //! addresses in storage keys, so a muxed destination is always decomposed
-//! off-chain into (base address, `u64` muxed id) — here the base address is
+//! off-chain into (base address, `u64` muxed id) - here the base address is
 //! this contract and the muxed id is the invoice id.
 //!
 //! # The two funding paths, and which one is trust-minimized
@@ -29,27 +29,26 @@
 //!    use path 2 only for wallets/flows that can only make a plain payment,
 //!    and treat the admin key accordingly.
 //!
-//! # Claim and refund
+//! # Release, refund and auto release (v6, simple)
 //!
-//! `claim_invoice` releases the payout to the seller whose address hash
-//! was committed at creation. Only the recorded buyer can call it, with
-//! authorization: the seller knows the release code (they put it in the
-//! delivery), so allowing seller release would let them take payment
-//! before delivering. The buyer presents the code and payout address
-//! found in the delivery. Nobody can divert the money. The
-//! seller must still generate the code with high entropy (at least 16
-//! random bytes; a human-memorable code will be brute-forced) and put it
-//! only inside the delivery: revealing it early to the buyer releases payment early.
+//! Seller sets a protection window at creation (10 minutes to
+//! 30 days). It starts when buyer pays.
 //!
-//! `refund_invoice` is permissionless to call but can only pay the buyer
-//! recorded at funding time, and only once the ledger timestamp reaches
-//! `refund_after`. Note the race this creates: after `refund_after`, claim
-//! and refund are both valid and whichever transaction lands first wins.
-//! Sellers should set `refund_after` comfortably after the expected claim.
+//! Three outcomes only:
+//! 1. Buyer releases early with code after delivery. Only recorded
+//!    buyer, with authorization. Seller cannot release themselves.
+//! 2. Buyer refunds before deadline if seller never delivers. Only
+//!    recorded buyer, with authorization, only before release_after.
+//! 3. Buyer does nothing by deadline: anyone auto releases to
+//!    committed seller. Silence is acceptance.
 //!
-//! The admin has no function that can move funds directly. Its only power
-//! is the muxed-payment credit described above. There is deliberately no
-//! pause, upgrade, or sweep function in this version.
+//! No dispute freeze, no arbitrator, no grace period. Buyer must act
+//! before deadline to refund. After deadline refund is impossible
+//! and seller is paid. Release and auto release pay only committed
+//! seller, refund pays only recorded buyer. Nobody can divert funds.
+//!
+//! Admin has no function that can move funds directly. Its only
+//! power is muxed payment credit. No pause, upgrade, or sweep.
 
 //! # Privacy model (v3), honest version
 //!
@@ -91,11 +90,18 @@ const TTL_EXTEND_TO: u32 = 120 * DAY_IN_LEDGERS;
 /// Upper bound on preimage length, to bound hashing cost. The preimage is
 /// meant to be a short high-entropy secret, not a document.
 const MAX_PREIMAGE_LEN: u32 = 1_024;
-/// Refund timelock bounds. Seller sets it, buyer sees terms before
+/// Protection window bounds. Seller sets it, buyer sees terms before
 /// paying, but neither side can be locked up for a crazy duration:
-/// at least 10 minutes to deliver, at most 30 days.
+/// at least 10 minutes, at most 30 days. The window starts at
+/// funding. Buyer releases or refunds inside it, silence auto
+/// releases to seller at the end.
 pub const MIN_TIMELOCK_SECS: u64 = 600;
 pub const MAX_TIMELOCK_SECS: u64 = 30 * 24 * 3_600;
+/// An unpaid invoice can be funded for this long after creation.
+/// After that the price is stale and direct funding is rejected.
+/// Muxed payments already made are still credited by the admin,
+/// because those funds are already in the vault.
+pub const PAY_WINDOW_SECS: u64 = 30 * 24 * 3_600;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -103,14 +109,15 @@ pub const MAX_TIMELOCK_SECS: u64 = 30 * 24 * 3_600;
 pub enum Error {
     InvoiceNotFound = 1,
     InvalidAmount = 2,
-    InvalidRefundTime = 3,
+    InvalidWindow = 3,
     /// Invoice is not in the status this operation requires (e.g. funding an
     /// already-funded invoice, claiming an open one, double claim/refund).
     InvalidStatus = 4,
     InvalidPreimage = 5,
+    /// Reserved. Refund timing uses RefundTooLate in v6.
     RefundTooEarly = 6,
-    /// `fund_invoice` was called at or after `refund_after`; funding then
-    /// would be instantly refundable, so it is rejected outright.
+    /// `fund_invoice` was called after the pay window (30 days from
+    /// creation); the invoice price is stale, so it is rejected.
     FundingExpired = 7,
     /// Caller is not the recorded buyer. Only the buyer who paid can release.
     BuyerMismatch = 8,
@@ -120,6 +127,11 @@ pub enum Error {
     InvalidSeller = 11,
     /// Invoice id 0 is reserved as a sentinel.
     InvalidId = 12,
+    /// Refund called at or after deadline. Too late: silence already
+    /// accepted delivery and seller auto release is open.
+    RefundTooLate = 13,
+    /// Auto release called before the protection window ended.
+    AutoReleaseTooEarly = 14,
 }
 
 #[contracttype]
@@ -128,10 +140,12 @@ pub enum Status {
     /// Created, not yet funded. No funds are earmarked for this invoice.
     Open,
     /// Funds are held by the contract and earmarked for this invoice.
+    /// Inside protection window buyer can release or refund.
     Funded,
-    /// Paid out to a recipient who presented the preimage. Terminal.
+    /// Paid to committed seller by buyer release or auto release.
+    /// Terminal.
     Claimed,
-    /// Paid back to the recorded buyer after the timelock. Terminal.
+    /// Paid back to recorded buyer before deadline. Terminal.
     Refunded,
 }
 
@@ -147,8 +161,15 @@ pub struct Invoice {
     pub amount: i128,
     /// SHA-256 of the claim preimage.
     pub commitment: BytesN<32>,
-    /// Ledger timestamp (seconds) from which a refund is allowed.
-    pub refund_after: u64,
+    /// Protection window length in seconds, set at creation. Starts
+    /// at funding.
+    pub window_secs: u64,
+    /// Ledger timestamp when funds were locked. None while Open.
+    pub funded_at: Option<u64>,
+    /// Deadline. Before it buyer can release or refund. At or after
+    /// it anyone auto releases to seller and refund closes.
+    /// funded_at + window_secs. None while Open.
+    pub release_after: Option<u64>,
     pub status: Status,
     /// Ledger timestamp at creation, for off-chain display/auditing.
     pub created_at: u64,
@@ -172,7 +193,7 @@ pub enum DataKey {
 pub struct InvoiceCreated {
     #[topic]
     pub invoice_id: u64,
-    pub refund_after: u64,
+    pub window_secs: u64,
 }
 
 #[contractevent]
@@ -192,6 +213,14 @@ pub struct InvoiceClaimed {
     #[topic]
     pub invoice_id: u64,
 }
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvoiceAutoReleased {
+    #[topic]
+    pub invoice_id: u64,
+}
+
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -224,15 +253,15 @@ impl Escrow {
     /// `seller_commitment` (see crate docs) is stored, so anyone can
     /// submit creation and the seller stays hidden until claim. Spam
     /// invoices move no funds and cost the creator storage rent.
-    /// `commitment` is `SHA256(release code)`; `refund_after` is a ledger
-    /// timestamp in seconds, between 10 minutes and 30 days from now.
+    /// `commitment` is `SHA256(release code)`; `window_secs` is the
+    /// protection window, 10 minutes to 30 days, starting at funding.
     pub fn create_invoice(
         env: Env,
         invoice_id: u64,
         seller_commitment: BytesN<32>,
         amount: i128,
         commitment: BytesN<32>,
-        refund_after: u64,
+        window_secs: u64,
     ) -> Result<u64, Error> {
         if invoice_id == 0 {
             return Err(Error::InvalidId);
@@ -241,10 +270,8 @@ impl Escrow {
             return Err(Error::InvalidAmount);
         }
         let now = env.ledger().timestamp();
-        if refund_after < now + MIN_TIMELOCK_SECS
-            || refund_after > now + MAX_TIMELOCK_SECS
-        {
-            return Err(Error::InvalidRefundTime);
+        if !(MIN_TIMELOCK_SECS..=MAX_TIMELOCK_SECS).contains(&window_secs) {
+            return Err(Error::InvalidWindow);
         }
         if env
             .storage()
@@ -262,7 +289,9 @@ impl Escrow {
             buyer: None,
             amount,
             commitment,
-            refund_after,
+            window_secs,
+            funded_at: None,
+            release_after: None,
             status: Status::Open,
             created_at: now,
         };
@@ -270,7 +299,7 @@ impl Escrow {
 
         InvoiceCreated {
             invoice_id,
-            refund_after,
+            window_secs,
         }
         .publish(&env);
 
@@ -287,7 +316,8 @@ impl Escrow {
         if invoice.status != Status::Open {
             return Err(Error::InvalidStatus);
         }
-        if env.ledger().timestamp() >= invoice.refund_after {
+        let now = env.ledger().timestamp();
+        if now > invoice.created_at + PAY_WINDOW_SECS {
             return Err(Error::FundingExpired);
         }
 
@@ -298,6 +328,8 @@ impl Escrow {
         // rolls back.
         invoice.status = Status::Funded;
         invoice.buyer = Some(buyer.clone());
+        invoice.funded_at = Some(now);
+        invoice.release_after = Some(now + invoice.window_secs);
         Self::save_invoice(&env, invoice_id, &invoice);
 
         let token = Self::token_address(&env);
@@ -317,7 +349,7 @@ impl Escrow {
 
     /// Trusted funding path: mark an invoice `Funded` after the buyer paid
     /// the muxed address `M(contract_address, invoice_id)` with a plain SAC
-    /// transfer. The contract cannot verify that payment — the admin is
+    /// transfer. The contract cannot verify that payment - the admin is
     /// attesting that it observed a SAC `transfer` event with
     /// `to_muxed_id == invoice_id`, for exactly the invoice amount, from
     /// `buyer`. See the crate-level docs for the trust this implies.
@@ -331,8 +363,11 @@ impl Escrow {
         if invoice.status != Status::Open {
             return Err(Error::InvalidStatus);
         }
+        let now = env.ledger().timestamp();
         invoice.status = Status::Funded;
         invoice.buyer = Some(buyer.clone());
+        invoice.funded_at = Some(now);
+        invoice.release_after = Some(now + invoice.window_secs);
         Self::save_invoice(&env, invoice_id, &invoice);
 
         InvoiceFunded {
@@ -343,14 +378,12 @@ impl Escrow {
         Ok(())
     }
 
-    /// Release a funded invoice. Only the recorded buyer can call this,
-    /// and the buyer must authorize. The seller knows the release code
-    /// (they put it in the delivery), so seller release is rejected:
-    /// release proves the buyer received the delivery. The payout
-    /// address is checked against the stored seller commitment hash, so
-    /// payout can only go to the committed seller. Only valid while
-    /// `Funded` (including after `refund_after`, where it races
-    /// `refund_invoice`).
+    /// Release early. Only the recorded buyer can call this, and the
+    /// buyer must authorize. The seller knows the release code, so
+    /// seller release is rejected: release proves the buyer received
+    /// the delivery. The payout address
+    /// is checked against the stored seller commitment hash, so
+    /// payout can only go to the committed seller.
     pub fn claim_invoice(
         env: Env,
         buyer: Address,
@@ -396,33 +429,69 @@ impl Escrow {
         Ok(())
     }
 
-    /// Refund a funded invoice to its recorded buyer once the ledger
-    /// timestamp reaches `refund_after`. Permissionless to call; the funds
-    /// can only go to the recorded buyer.
-    pub fn refund_invoice(env: Env, invoice_id: u64) -> Result<(), Error> {
+    /// Auto release after protection window. Permissionless to call;
+    /// pays only committed seller. Buyer silence pays seller. Buyer
+    /// who got nothing must refund before deadline.
+    pub fn auto_release_invoice(
+        env: Env,
+        invoice_id: u64,
+        seller: Address,
+    ) -> Result<(), Error> {
         let mut invoice = Self::load_invoice(&env, invoice_id)?;
         if invoice.status != Status::Funded {
             return Err(Error::InvalidStatus);
         }
-        if env.ledger().timestamp() < invoice.refund_after {
-            return Err(Error::RefundTooEarly);
+        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
+        if env.ledger().timestamp() < release_after {
+            return Err(Error::AutoReleaseTooEarly);
         }
-        // `Funded` is only ever set together with a buyer, so this is
-        // unreachable; fail closed rather than unwrap if that ever changes.
-        let buyer = invoice.buyer.clone().ok_or(Error::InvalidStatus)?;
+        if Self::seller_commitment(&env, &seller).to_array()
+            != invoice.seller_commitment.to_array()
+        {
+            return Err(Error::InvalidSeller);
+        }
+        invoice.status = Status::Claimed;
+        Self::save_invoice(&env, invoice_id, &invoice);
+        let token = Self::token_address(&env);
+        token::Client::new(&env, &token).transfer(
+            &env.current_contract_address(),
+            &seller,
+            &invoice.amount,
+        );
+        InvoiceAutoReleased { invoice_id }.publish(&env);
+        Ok(())
+    }
 
+    /// Refund before deadline. Only recorded buyer, with
+    /// authorization, only while Funded and before release_after.
+    /// Buyer uses this if seller never delivers. After deadline
+    /// refund closes and auto release pays seller.
+    pub fn refund_invoice(
+        env: Env,
+        buyer: Address,
+        invoice_id: u64,
+    ) -> Result<(), Error> {
+        buyer.require_auth();
+        let mut invoice = Self::load_invoice(&env, invoice_id)?;
+        if invoice.status != Status::Funded {
+            return Err(Error::InvalidStatus);
+        }
+        if invoice.buyer.as_ref() != Some(&buyer) {
+            return Err(Error::BuyerMismatch);
+        }
+        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
+        if env.ledger().timestamp() >= release_after {
+            return Err(Error::RefundTooLate);
+        }
         invoice.status = Status::Refunded;
         Self::save_invoice(&env, invoice_id, &invoice);
-
         let token = Self::token_address(&env);
         token::Client::new(&env, &token).transfer(
             &env.current_contract_address(),
             &buyer,
             &invoice.amount,
         );
-
-        InvoiceRefunded { invoice_id }
-        .publish(&env);
+        InvoiceRefunded { invoice_id }.publish(&env);
         Ok(())
     }
 

@@ -143,7 +143,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000079190"
+                    "u64": "9000087109"
                   }
                 ]
               },
@@ -182,11 +182,15 @@
                   },
                   {
                     "key": {
-                      "symbol": "refund_after"
+                      "symbol": "funded_at"
                     },
-                    "val": {
-                      "u64": "1700003600"
-                    }
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "release_after"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -206,6 +210,14 @@
                           "symbol": "Open"
                         }
                       ]
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
                     }
                   }
                 ]

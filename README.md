@@ -1,7 +1,9 @@
 # Dead-Drop: Muxed Escrows
 
 One fresh payment address per invoice. No reusable seller address, no new
-contract per deal, money held by code until the buyer confirms delivery.
+contract per deal. Money held by code, both sides protected: buyer
+releases after delivery or refunds before deadline if nothing
+arrives, silence auto pays seller at deadline.
 
 Stellar Hacks: Full Orbit. Stellar Testnet. Protocol 30 / Bell. CAP-0084
 muxed contract addresses.
@@ -12,8 +14,9 @@ muxed contract addresses.
   milestone payments in XLM or USDC who do not want every client paying
   one public address that leaks revenue, volume and client relationships.
 - Try it in 2 minutes: open the live demo, Create an invoice with the
-  testnet demo wallet (auto funded, no signup), copy the payment link,
-  open it, Pay, then paste the delivery packet to Release. No real money,
+  testnet demo wallet (auto funded, no signup), copy the one message,
+  open payment link, Pay, then open release link and Release after
+  delivery. Or refund before deadline if nothing arrived. No real money,
   testnet only.
 
 ## How to run
@@ -28,7 +31,7 @@ No environment variables and no secrets are needed for the demo.
 
 Optional parts, only if you want them:
 
-    cd contracts/escrow && cargo test          # contract tests, 13 pass
+    cd contracts/escrow && cargo test          # contract tests, 14 pass
     cd cli && npm install && npm test           # CLI tests, 8 pass
     cd relayer && npm install && npm test       # relayer tests, 18 pass
     cd web && npm run build                     # production web build
@@ -54,8 +57,10 @@ Weekly per deal for the target users. Severity is high because a reused
 address is a public revenue and client graph competitors can scrape.
 The alternative, deploying an escrow contract per deal, burns deployment
 and storage rent every time. Dead-Drop is the settlement privacy middle
-ground: fresh address per invoice, one vault, escrow release only when
-the buyer who paid confirms delivery with the code inside the delivery.
+ground: fresh address per invoice, one vault, and escrow that protects
+both sides with three outcomes only. Buyer releases after delivery,
+refunds before deadline if nothing arrived, silence pays seller so
+ghosting buyer cannot take goods and money.
 
 ## Innovation
 
@@ -64,9 +69,10 @@ vault issues unlimited W addresses, each encoding the vault plus a random
 u64 invoice number. Payment events carry to_muxed_id, so a plain transfer
 to a W address is attributable to exactly one invoice with no memo and no
 per deal deployment. On top of that: seller payout address stored only as
-a hash until claim, random invoice numbers, buyer only release enforced
-in contract, and a delivery packet so non technical users never type an
-address by hand.
+a hash until payout, random invoice numbers, buyer only release and
+refund before deadline enforced in contract, auto release on silence
+after deadline, and one message with both links so non technical
+users never type an address by hand. No dispute freeze, no arbitrator.
 
 ## Problem
 
@@ -82,32 +88,31 @@ address. No new contract per deal.
 
 ## How it works
 
-1. Seller creates an invoice. The app generates a random invoice number
-   and a release code. Only hashes go on chain.
-2. Buyer opens the share link. The link carries only the W address and
-   asset type. No amount, no seller address, no release code in the link.
-   The app reads the amount from chain so the buyer sees terms before
-   paying.
-3. Buyer pays the W address. Money lands in the vault, tagged with the
-   random invoice number. A relayer sees the payment event and credits
-   the invoice automatically. Buyers who can call contracts can also fund
-   directly with no relayer trust.
-4. Seller taps Copy delivery packet on the receipt and pastes that one
-   block inside the delivery. It contains the release code and payout
-   address. A copyable release link with the packet in the URL fragment
-   also exists, send it only after delivery.
-5. Buyer pastes the delivery packet in one box, code and payout address
-   auto fill, signing with the wallet that paid. Only the
-   recorded buyer can release. The seller knows the code, so seller
-   release is rejected by the contract (error 8). Release proves the
-   buyer received the delivery. The contract checks the code hash and
-   the payout address hash, then pays the seller. Nobody can divert it.
-   The release form appears on the Pay page after payment, and also
-   lives in the Release tab.
-6. No delivery by the deadline, buyer refunds. Deadline is capped in the
-   contract between 10 minutes and 30 days, so nobody can be locked up
-   for a crazy duration. Seller sets it in minutes, buyer sees it
-   before paying.
+Actual scenario, digital item: seller sells a logo file for 50 USDC.
+File never goes in vault. Vault only holds money.
+
+1. Seller creates invoice, sets protection window 10 minutes to
+   30 days. App generates random invoice number and release code.
+   Only hashes go on chain.
+2. Seller copies one message to buyer: payment link first, release
+   link second. Release cannot work before payment. Only buyer who
+   paid can release or refund, so both links together are safe.
+3. Buyer opens payment link, sees amount from chain, pays W address.
+   Money locks in vault tagged with invoice number. Relayer credits
+   automatically, or buyer funds directly with no relayer trust.
+   Window starts at payment.
+4. Seller sees funded, delivers file. Seller cannot touch money yet
+   and cannot release themselves.
+5. Buyer checks delivery, opens release link, one tap releases.
+   Contract checks code and payout hashes. Nobody can divert it.
+6. No delivery: buyer refunds before deadline. Only buyer, only
+   before deadline.
+7. Buyer does nothing: at deadline anyone auto releases, seller
+   paid. Silence is acceptance. After deadline refund closes.
+
+That is all. No dispute freeze, no arbitrator, no grace period.
+Buyer must act before deadline to refund. Physical goods still need
+tracking and quality checks outside app.
 
 ## Privacy model, honest version
 
@@ -125,7 +130,9 @@ Hidden or reduced:
 - The web app sets up the shared vault automatically so users never
   choose. Own vault deployment code exists in web/src/lib/stellar.ts
   for a future automatic per seller flow, it is not a user choice today.
-- Share link carries no amount, seller info, or release code.
+- Payment link carries no amount, seller info, or release code. The
+  release link carries code and payout in the URL fragment, which
+  never goes to a server. Both links travel in one message.
 
 Still public, not hidden:
 
@@ -142,43 +149,43 @@ Still public, not hidden:
 This stops casual counterparty graph building from address reuse. It does
 not hide amounts like a shielded pool would. We do not claim otherwise.
 
-## Release code handling, and why it is not in the link
+## Release code handling
 
-Putting the release code in the buyer link would let the buyer release
-payment before delivery. That defeats escrow. So the code is auto
-generated and hidden by default in the UI. The seller can reveal or copy
-it anytime while the receipt is open, or copy the whole delivery packet.
-It is not saved after leaving the page and never in the payment share
-link. The seller embeds the packet in the delivery. The buyer pastes the
-packet after receiving delivery, signing with the wallet that paid.
-Only that buyer can release.
+The code rides in the release link, sent together with the payment
+link in one message. That is safe because release cannot work before
+payment, only the recorded buyer can release early, and early release
+only hurts the buyer who taps it before delivery. The UI says release
+only after delivery. The code is hidden by default on the receipt,
+reveal or copy anytime while the page is open, and is not saved after
+leaving. If buyer loses it, silence auto pays seller after deadline, and
+refund before deadline still protects buyer.
 
 ## Live on testnet
 
 | | XLM vault | USDC vault |
 |---|---|---|
-| Escrow | CD2IFQ62U2IJND4VBQ3CEYTN2DW2UCOMMH2A5IF6HBGK4WNYEFVWD65M | CC4727ZUZPXVJWVL6LO3YSCNXXVUWEWGUIRWABLKVHSSOAEOGAB4E64C |
+| Escrow | CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L | CDZEO7W6WRP6OUZGF7FPGZ3CXESF4RLI7DBZUN3Y3356ZT4BT62IPXHJ |
 | Token SAC | CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC | CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA |
-| Deploy tx | 0167b4878a6c678340dd54d45d1ad160c49775e98ed2bf5fe56629d385b47c8c | 5d6ef706bee7fc8ca9a953dae3105a6e89a2148d545e744fa1a28f9a448489b7 |
+| Deploy tx | 39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355 | 5ed66b02fdb1e31f7222023ac18d5494157f7c3f09b9877828d5fcb0aa8b9ea2 |
 
-Wasm hash 62bcfbc0929cfbd6d34c794cb34a1a83d2e1d26d5c5f7676c3932d0127fcbd8d,
-12,875 bytes. Full record in deployment.json.
+Wasm hash 1924f711031b970631942987d9b6d6349ee22d7614d508ab660785d16a3dd95c,
+14,833 bytes. Full record in deployment.json.
 
-Verified live E2E on the v4 vaults, 2026-12-24:
+Verified live E2E on v6 vaults, 2026-12-24:
 
-- Direct fund path: invoice 13575867547211879671 created with a 900
-  second deadline, tx d00eba78075411af16623ea96cb55ee47b0ef9b2ed26f839535b3ac6b55c361d.
-  Buyer funded 2 XLM, tx 2498c83ac21cc92ff9056c6b695b1bf2ee2b3314e08adab53bf045772adf471a.
-  Seller release attempt with the correct code rejected, contract
-  error 8 (BuyerMismatch). Buyer release succeeded, tx
-  879746bde311def0517162c65dab9a5567db20512bb8d1d59a149fa8fff7a1e1.
-  Seller balance up exactly 2 XLM.
-- Muxed W path: invoice 1369238010365041225, buyer paid the W address,
-  tx cdb6b0dd798d94f3f761ef81cc51065cc184972b13c053d129d6c0429c5d133a.
-  Admin credit tx 72748870b13b14406045e7aaa9a248bb6721b76990191a4397027de0e638ca38.
-  Seller release rejected error 8 again. Buyer release tx
-  011f3e22b402bd0f2259885101b8b9b03ff95e4d110369e0e6530b38a6ef98b2.
-  Seller balance up another 2 XLM.
+- Early release invoice 15660153234349262012, create tx
+  ef36432ca1cafb3448b7b68475bc64808be1c59750e92c79bda5b851ef162a97, fund tx 12d979e8eda7a5d40505f4803ae2607336047e09e2b2ace047a4c90c73815938. Seller
+  release rejected error 8. Buyer release tx aed999df82988cf91ee94f57194108a6322378bd21f3721c7969e7ad794a68c2.
+- Refund before deadline invoice 374596026435699750, fund tx
+  ae19e48ed8398c547d1c06d2dd2474a3164cee6b71ec7b19d2ded5f9907bb967. Seller refund rejected error 8. Buyer
+  refund tx c536168ca6f78fe48c641153438373389188b2d46e9eb5fd183350ec57397a76, status Refunded.
+- Muxed invoice 4807895948979677688, W WB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAQQVZCPSGX6JJ7AOQS, pay tx
+  aa063cbc1539f3762ba4348be5003056eb88816e0f96721cbe4caf7bf1b0e66f. Relayer credited tx
+  a955a58074ffa98d4d2fc6f858b0a6c1a4d2e879d1cfe971bc89507898c9215d.
+- Auto release invoice 11049053432813648322 funded with 600 second
+  window, early auto release rejected error 14. After deadline auto
+  release tx 8d3401b67458aba0c51270524887ec7dfb06f644a9e55a2a5cbf8e9ec9d139eb,
+  status Claimed, seller paid by silence.
 
 USDC vault deployed from the same wasm. Full USDC pay and claim flow not
 exercised live, it needs testnet USDC funds. Code path is identical.
@@ -197,9 +204,9 @@ Two funding paths:
   vault. Guard the key, or use fund_invoice. Per seller vaults make the
   seller their own admin.
 
-Release code is a bearer key. Anyone with the code and payout address can
-trigger payment to the seller, early if leaked early. They cannot divert
-it. Keep the code secret until delivery, make it long and random.
+Release code plus payout in release link can only be used by recorded
+buyer to release. Refund before deadline also buyer only. Auto
+release after deadline needs no code, pays only committed seller.
 
 ## Technical notes
 
@@ -210,20 +217,25 @@ it. Keep the code secret until delivery, make it long and random.
   storage key, the host rejects that.
 - Commit reveal: SHA-256(release code) and SHA-256 seller commitment
   stored at creation. Both checked at claim.
-- Timelock bounds enforced in contract: refund_after must be between
-  10 minutes (600 seconds) and 30 days from creation.
-- Buyer only release: claim_invoice takes the buyer address, requires
-  buyer authorization, and rejects anyone else with error 8, on both
-  funding paths.
+- Protection window bounds enforced in contract: window_secs between
+  600 seconds and 30 days, starting at funding. Pay window 30 days
+  from creation for direct funding.
+- Buyer only release and refund: authorization required, anyone else
+  rejected error 8, both funding paths.
+- Refund only before deadline, too late rejected error 13.
+- Auto release permissionless at or after deadline, early rejected
+  error 14, pays only committed seller.
 
 ## Repo layout
 
 - contracts/escrow: Rust, soroban-sdk v30, unit tests.
-- web: Vite, React, TypeScript. Create, Pay, Release, delivery packet,
-  automatic shared vault, demo wallet, Freighter, Wallets Kit.
+- web: Vite, React, TypeScript. Create, Pay, Release, refund,
+  auto release, one message copy, automatic
+  shared vault, demo wallet, Freighter, Wallets Kit.
 - relayer: polls RPC for to_muxed_id payment events, verifies exact
   amount and status, credits automatically. Idempotent.
-- cli: derive, decode, hash, pay, create, fund, claim, refund, get,
+- cli: derive, decode, hash, pay, create, fund, claim, refund,
+  auto-release, get,
   verify-event. Random invoice ids by default.
 - .github/workflows/build-wasm.yml: cargo test plus stellar contract
   build in CI. Users never need a terminal.
@@ -238,10 +250,10 @@ credits plain W address payments automatically.
 
 ## Tests
 
-- Contract: cargo test, 13 of 13 pass. Random id, duplicate id, seller
-  hidden, wrong seller rejected, seller release rejected on both
-  funding paths, timelock bounds including 600 second minimum, claim,
-  refund, muxed credit gate.
+- Contract: cargo test, 14 of 14 pass. Random id, seller hidden,
+  seller release and refund rejected, window bounds, early release,
+  refund before deadline, refund too late, auto release on silence,
+  muxed credit gate.
 - CLI: npm test, 8 of 8 pass.
 - Relayer: npm test, 18 of 18 pass.
 - Web: npm run build passes.

@@ -3,7 +3,7 @@
  *
  * The relayer's whole job: a buyer pays the muxed address
  * W(escrow_contract, invoice_id) with a plain SAC transfer. That does not
- * invoke the escrow contract — the tokens land in the contract's pooled
+ * invoke the escrow contract - the tokens land in the contract's pooled
  * balance and the SAC emits a `transfer` event whose data map carries
  * `to_muxed_id = invoice_id`. The invoice stays `Open` until the admin
  * attests the payment via `admin_credit_muxed_payment(invoice_id, buyer)`.
@@ -14,12 +14,12 @@
  *   - the event's `to` is this escrow contract (not some other contract
  *     that happens to share an invoice id),
  *   - the invoice exists and is still `Open`,
- *   - the amount equals the invoice amount exactly (no partial credit —
+ *   - the amount equals the invoice amount exactly (no partial credit -
  *     the contract credits the full amount, so crediting a partial payment
  *     would pay the difference out of other invoices' pooled funds),
- *   - the payment landed before the invoice's `refund_after` timelock
- *     (crediting an expired payment would make it instantly refundable
- *     and start a claim/refund race the seller never agreed to).
+ *   - the payment landed within the pay window (30 days from
+ *     creation). Crediting sets funded_at and starts the protection
+ *     window, so a late credit only extends buyer protection.
  *
  * Everything here is deterministic and unit-tested; network I/O lives in
  * stellar.ts / index.ts.
@@ -36,7 +36,7 @@ export interface MuxedPayment {
   ledgerClosedAtSec?: number;
   /** Payer address (G.../C...) from event topic[1]. */
   from: string;
-  /** Destination base contract (C...) from event topic[2] — never W... */
+  /** Destination base contract (C...) from event topic[2] - never W... */
   to: string;
   /** Emitting contract: the SAC that moved the tokens. */
   sacId: string;
@@ -49,7 +49,7 @@ export interface InvoiceView {
   status: string; // "Open" | "Funded" | "Claimed" | "Refunded" | ...
   amount: bigint;
   buyer: string | null;
-  refundAfter: bigint; // unix seconds
+  createdAt: bigint; // unix seconds
 }
 
 export type DecisionAction = "credit" | "skip" | "retry";
@@ -145,14 +145,14 @@ export function normalizeInvoice(native: unknown): InvoiceView | null {
       ? rawStatus
       : null;
   const amount = rec["amount"];
-  const refundAfter = rec["refund_after"];
-  if (!status || typeof amount !== "bigint" || typeof refundAfter !== "bigint") return null;
+  const createdAt = rec["created_at"];
+  if (!status || typeof amount !== "bigint" || typeof createdAt !== "bigint") return null;
   const addr = (v: unknown): string | null => (typeof v === "string" ? v : null);
   return {
     status,
     amount,
     buyer: addr(rec["buyer"]),
-    refundAfter,
+    createdAt,
   };
 }
 
@@ -163,7 +163,7 @@ export function eventKey(p: MuxedPayment): string {
 
 /**
  * Decide what to do with one payment. `invoice` is null when
- * `get_invoice` reported the invoice does not exist (yet) — that is a
+ * `get_invoice` reported the invoice does not exist (yet) - that is a
  * retry, not a skip: the payment may have raced ahead of creation, and
  * the overlap rescan will see it again once the invoice exists. (If the
  * invoice never exists, the event simply keeps being re-checked inside
@@ -200,12 +200,12 @@ export function decide(
   }
   if (
     payment.ledgerClosedAtSec !== undefined &&
-    BigInt(payment.ledgerClosedAtSec) >= invoice.refundAfter
+    BigInt(payment.ledgerClosedAtSec) > invoice.createdAt + 30n * 24n * 3600n
   ) {
     return {
       action: "skip",
       terminal: true,
-      reason: `payment landed at/after refund_after (${invoice.refundAfter}) for invoice ${payment.invoiceId}; not crediting an expired invoice`,
+      reason: `payment landed after the 30 day pay window for invoice ${payment.invoiceId}; not crediting a stale invoice`,
     };
   }
   return { action: "credit", terminal: true, reason: `exact payment for Open invoice ${payment.invoiceId}` };
@@ -238,7 +238,7 @@ export interface ProcessSummary {
  * Idempotency is layered:
  *  1. `seen` (persisted) drops events already terminally decided.
  *  2. Within a batch, once an invoice is credited, later payments for the
- *     same invoice are decided against a synthetic `Funded` view — the
+ *     same invoice are decided against a synthetic `Funded` view - the
  *     second exact payment is an overpayment into the pool, logged and
  *     skipped, never double-credited (the contract would reject it
  *     anyway with InvalidStatus).
@@ -284,7 +284,7 @@ export async function processPayments(
         status: "Funded",
         amount: payment.amount,
         buyer: null,
-        refundAfter: 0n,
+        createdAt: 0n,
       };
     } else {
       try {

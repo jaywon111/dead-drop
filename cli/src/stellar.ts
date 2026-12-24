@@ -56,7 +56,7 @@ export function txLinks(hash: string): { labDashboard: string; explorer: string 
   };
 }
 
-/** sha256 hex of a release code's UTF-8 bytes — the invoice commitment. */
+/** sha256 hex of a release code's UTF-8 bytes - the invoice commitment. */
 export function hashReleaseCode(code: string): string {
   return createHash("sha256").update(code, "utf8").digest("hex");
 }
@@ -270,10 +270,10 @@ export async function payMuxed(args: {
 
 // ---------------------------------------------------------------------------
 // Escrow contract calls
-//   create_invoice(random_id u64, seller_commitment BytesN<32>, amount, commitment, refund_after)
+//   create_invoice(random_id u64, seller_commitment BytesN<32>, amount, commitment, window_secs)
 //   claim_invoice(buyer Address, id u64, preimage bytes, seller Address)
 //   Only recorded buyer can release. Buyer must sign (secret is buyer).
-//   refund_invoice(id u64)
+//   refund_invoice(buyer, id) before deadline / auto_release_invoice(id, seller) after
 //   get_invoice(id u64)            (simulation only)
 // ---------------------------------------------------------------------------
 
@@ -292,7 +292,7 @@ export async function createInvoice(args: {
   invoiceId?: bigint | undefined;
   amountStroops: bigint;
   commitmentHex: string;
-  refundAfter: bigint;
+  windowSecs: bigint;
   opts?: ClientOpts;
 }): Promise<InvokeResult> {
   const commitment = Buffer.from(args.commitmentHex.replace(/^0x/, ""), "hex");
@@ -308,7 +308,7 @@ export async function createInvoice(args: {
       nativeToScVal(sellerCommitment(args.seller), { type: "bytes" }),
       nativeToScVal(args.amountStroops, { type: "i128" }),
       nativeToScVal(commitment, { type: "bytes" }), // BytesN<32>
-      nativeToScVal(args.refundAfter, { type: "u64" }),
+      nativeToScVal(args.windowSecs, { type: "u64" }),
     ],
     secret: args.secret,
     ...(args.opts ? { opts: args.opts } : {}),
@@ -350,6 +350,16 @@ export async function refundInvoice(args: {
     params: [nativeToScVal(args.invoiceId, { type: "u64" })],
     secret: args.secret,
     ...(args.opts ? { opts: args.opts } : {}),
+  });
+}
+
+export async function autoReleaseInvoice(args: {
+  contractId: string; secret: string; invoiceId: bigint; seller: string; opts?: ClientOpts;
+}): Promise<InvokeResult> {
+  return invokeContract({
+    contractId: args.contractId, method: "auto_release_invoice",
+    params: [nativeToScVal(args.invoiceId, { type: "u64" }), new Address(args.seller).toScVal()],
+    secret: args.secret, ...(args.opts ? { opts: args.opts } : {}),
   });
 }
 
@@ -469,7 +479,7 @@ export async function verifyEventInTx(args: {
 /**
  * Search RPC getEvents for a muxed transfer with the given invoice id.
  *
- * `contractId` is the *emitting* contract — i.e. the SAC for the asset paid
+ * `contractId` is the *emitting* contract - i.e. the SAC for the asset paid
  * (for XLM on testnet that is derived from --asset XLM), not the escrow
  * contract. The escrow contract itself does not emit the SAC transfer event.
  */
@@ -495,7 +505,7 @@ export async function verifyEventByContract(args: {
   // [transfer, from, to, asset] (CAP-67); older SEP-41 style has 3
   // [transfer, from, to]. getEvents topic filters match segment count
   // exactly, so request both shapes (filters are OR-ed). This cuts out
-  // mint/burn/etc. events — significant on the busy native XLM SAC.
+  // mint/burn/etc. events - significant on the busy native XLM SAC.
   const transferSymbol = nativeToScVal("transfer", { type: "symbol" }).toXdr("base64");
   const filters: rpc.Api.EventFilter[] = [
     { type: "contract", contractIds: [args.contractId], topics: [[transferSymbol, "*", "*"]] },
