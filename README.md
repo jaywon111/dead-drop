@@ -1,8 +1,72 @@
 # Dead-Drop: Muxed Escrows
 
-Stellar Hacks: Full Orbit. Stellar Testnet. Protocol 30 / Bell. CAP-0084.
+One fresh payment address per invoice. No reusable seller address, no new
+contract per deal, money held by code until the buyer confirms delivery.
 
-Live site: https://dead-drop-delta.vercel.app
+Stellar Hacks: Full Orbit. Stellar Testnet. Protocol 30 / Bell. CAP-0084
+muxed contract addresses.
+
+- Live demo: https://dead-drop-delta.vercel.app
+- Repo: https://github.com/jaywon111/dead-drop
+- Who it is for: freelancers, OTC desks and cross border suppliers taking
+  milestone payments in XLM or USDC who do not want every client paying
+  one public address that leaks revenue, volume and client relationships.
+- Try it in 2 minutes: open the live demo, Create an invoice with the
+  testnet demo wallet (auto funded, no signup), copy the payment link,
+  open it, Pay, then paste the delivery packet to Release. No real money,
+  testnet only.
+
+## How to run
+
+One command starts the demo web app:
+
+    cd web && npm install && npm run dev
+
+That is enough. It points at the deployed testnet vaults below by
+default, and the built in demo wallet funds itself from Friendbot.
+No environment variables and no secrets are needed for the demo.
+
+Optional parts, only if you want them:
+
+    cd contracts/escrow && cargo test          # contract tests, 13 pass
+    cd cli && npm install && npm test           # CLI tests, 8 pass
+    cd relayer && npm install && npm test       # relayer tests, 18 pass
+    cd web && npm run build                     # production web build
+
+Environment variables (all optional for the demo, examples in
+web/.env.example and relayer/.env.example, never commit real secrets):
+
+| Variable | Used by | Default |
+|---|---|---|
+| VITE_ESCROW_CONTRACT_ID_XLM | web | deployed XLM vault below |
+| VITE_ESCROW_CONTRACT_ID_USDC | web | deployed USDC vault below, set to none to disable USDC |
+| VITE_RPC_URL | web | https://soroban-testnet.stellar.org |
+| VITE_HORIZON_URL | web | https://horizon-testnet.stellar.org |
+| VITE_USDC_ISSUER | web | testnet USDC issuer in web/.env.example |
+| DEAD_DROP_ADMIN_SECRET | relayer only | none, required to run the relayer, never commit it |
+| DEAD_DROP_CONTRACT | relayer | deployed XLM vault below |
+| DEAD_DROP_ASSET | relayer | XLM |
+| DEAD_DROP_RPC_URL | relayer | https://soroban-testnet.stellar.org |
+
+## Market fit
+
+Weekly per deal for the target users. Severity is high because a reused
+address is a public revenue and client graph competitors can scrape.
+The alternative, deploying an escrow contract per deal, burns deployment
+and storage rent every time. Dead-Drop is the settlement privacy middle
+ground: fresh address per invoice, one vault, escrow release only when
+the buyer who paid confirms delivery with the code inside the delivery.
+
+## Innovation
+
+CAP-0084 muxed contract addresses make this possible. One Soroban escrow
+vault issues unlimited W addresses, each encoding the vault plus a random
+u64 invoice number. Payment events carry to_muxed_id, so a plain transfer
+to a W address is attributable to exactly one invoice with no memo and no
+per deal deployment. On top of that: seller payout address stored only as
+a hash until claim, random invoice numbers, buyer only release enforced
+in contract, and a delivery packet so non technical users never type an
+address by hand.
 
 ## Problem
 
@@ -28,8 +92,12 @@ address. No new contract per deal.
    random invoice number. A relayer sees the payment event and credits
    the invoice automatically. Buyers who can call contracts can also fund
    directly with no relayer trust.
-4. Seller puts the release code and payout address inside the delivery.
-5. Buyer enters both, signing with the wallet that paid. Only the
+4. Seller taps Copy delivery packet on the receipt and pastes that one
+   block inside the delivery. It contains the release code and payout
+   address. A copyable release link with the packet in the URL fragment
+   also exists, send it only after delivery.
+5. Buyer pastes the delivery packet in one box, code and payout address
+   auto fill, signing with the wallet that paid. Only the
    recorded buyer can release. The seller knows the code, so seller
    release is rejected by the contract (error 8). Release proves the
    buyer received the delivery. The contract checks the code hash and
@@ -54,9 +122,9 @@ Hidden or reduced:
   count and order do not leak from numbering.
 - Creation needs no seller signature. A fresh account can submit it, so
   the seller wallet does not have to appear at creation.
-- Per seller vault option in the web app: deploy your own vault in one
-  click so your invoices do not share a contract with everyone else.
-  The shared vault is labelled less private in the UI.
+- The web app sets up the shared vault automatically so users never
+  choose. Own vault deployment code exists in web/src/lib/stellar.ts
+  for a future automatic per seller flow, it is not a user choice today.
 - Share link carries no amount, seller info, or release code.
 
 Still public, not hidden:
@@ -79,10 +147,11 @@ not hide amounts like a shielded pool would. We do not claim otherwise.
 Putting the release code in the buyer link would let the buyer release
 payment before delivery. That defeats escrow. So the code is auto
 generated and hidden by default in the UI. The seller can reveal or copy
-it anytime while the receipt is open. It is not saved after leaving the
-page and never in the share link. The seller embeds it in the delivery.
-The buyer types it manually after receiving delivery, signing with the
-wallet that paid. Only that buyer can release.
+it anytime while the receipt is open, or copy the whole delivery packet.
+It is not saved after leaving the page and never in the payment share
+link. The seller embeds the packet in the delivery. The buyer pastes the
+packet after receiving delivery, signing with the wallet that paid.
+Only that buyer can release.
 
 ## Live on testnet
 
@@ -150,8 +219,8 @@ it. Keep the code secret until delivery, make it long and random.
 ## Repo layout
 
 - contracts/escrow: Rust, soroban-sdk v30, unit tests.
-- web: Vite, React, TypeScript. Create, Pay, Release, payment receipt
-  check, shared or own vault, demo wallet, Freighter, Wallets Kit.
+- web: Vite, React, TypeScript. Create, Pay, Release, delivery packet,
+  automatic shared vault, demo wallet, Freighter, Wallets Kit.
 - relayer: polls RPC for to_muxed_id payment events, verifies exact
   amount and status, credits automatically. Idempotent.
 - cli: derive, decode, hash, pay, create, fund, claim, refund, get,
@@ -159,13 +228,13 @@ it. Keep the code secret until delivery, make it long and random.
 - .github/workflows/build-wasm.yml: cargo test plus stellar contract
   build in CI. Users never need a terminal.
 
-## Run it
+## Running the relayer (optional)
 
-    cd web && npm install && npm run dev
     cd relayer && npm install && npm run build
     DEAD_DROP_ADMIN_SECRET=S... node relayer/dist/index.js --once
-    cd cli && npm install && npm run build
-    cd contracts/escrow && cargo test
+
+The live demo does not need you to run this. It is the watcher that
+credits plain W address payments automatically.
 
 ## Tests
 
@@ -178,7 +247,7 @@ it. Keep the code secret until delivery, make it long and random.
 - Web: npm run build passes.
 - Live E2E above.
 
-## Future, not faked
+## Honest limits and future, not faked
 
 - Noir or RISC Zero proof upgrade: prove code knowledge without
   revealing it on chain. Design direction only, no circuits in repo.
