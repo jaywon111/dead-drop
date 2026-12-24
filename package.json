@@ -1,0 +1,1 @@
+{"name":"dead-drop","private":true,"scripts":{"build":"cd web && npm install && npm run build"}}
