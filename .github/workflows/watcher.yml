@@ -1,0 +1,44 @@
+name: Dead-Drop watcher
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dead-drop-watcher
+  cancel-in-progress: false
+
+jobs:
+  watcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: relayer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: relayer/package-lock.json
+      - run: npm ci
+      - name: Write watchlist
+        env:
+          DEAD_DROP_WATCHLIST_JSON: ${{ secrets.DEAD_DROP_WATCHLIST_JSON }}
+        run: |
+          if [ -n "$DEAD_DROP_WATCHLIST_JSON" ]; then
+            printf '%s' "$DEAD_DROP_WATCHLIST_JSON" > watchlist.json
+          else
+            echo "::warning::DEAD_DROP_WATCHLIST_JSON secret is not set; running with an empty watchlist."
+            echo '[]' > watchlist.json
+          fi
+      - name: Run watcher
+        env:
+          DEAD_DROP_WATCHER_SECRET: ${{ secrets.DEAD_DROP_WATCHER_SECRET }}
+          DEAD_DROP_RPC_URL: ${{ vars.DEAD_DROP_RPC_URL }}
+        run: npm run watcher
