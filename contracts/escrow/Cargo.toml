@@ -1,0 +1,33 @@
+[package]
+name = "dead-drop-escrow"
+version = "0.1.0"
+edition = "2021"
+# soroban-sdk 30.0.0 declares Rust 1.91 as its minimum. (The wasm32v1-none
+# target itself exists since Rust 1.84, but that is not enough for SDK 30.)
+rust-version = "1.91"
+publish = false
+description = "Dead-Drop hash-locked escrow contract for Stellar/Soroban"
+
+[lib]
+# cdylib produces the deployable .wasm; lib lets `cargo test` and other Rust
+# crates link against the contract types.
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+soroban-sdk = "30"
+
+[dev-dependencies]
+soroban-sdk = { version = "30", features = ["testutils"] }
+
+# Release profile follows the Stellar contract template. `overflow-checks`
+# must be set explicitly: `stellar contract build` refuses to build without
+# it, and silent integer wraparound in an escrow is unacceptable anyway.
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

@@ -1,0 +1,27 @@
+{
+  "bin": {
+    "dead-drop": "./dist/index.js"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0"
+  },
+  "description": "Dead-Drop CLI: SEP-23 muxed contract (W...) addresses, SAC payments, and escrow calls on Stellar testnet",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "@dead-drop/cli",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

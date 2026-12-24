@@ -1,0 +1,43 @@
+{
+  "network": "testnet",
+  "version": "v4 buyer-only release",
+  "wasmHash": "62bcfbc0929cfbd6d34c794cb34a1a83d2e1d26d5c5f7676c3932d0127fcbd8d",
+  "wasmBytes": 12875,
+  "admin": "GCDRAWO5TWNDPAIBSOK7IYWMID43V3GXHSMWIC6UFGNUMITVWB5YJN72",
+  "uploadTx": "7430686ec0ad6c6f86af6cefddd1e44ed8a12e4ecf8150a282d6e62eb3405e6d",
+  "instances": {
+    "XLM": {
+      "contractId": "CD2IFQ62U2IJND4VBQ3CEYTN2DW2UCOMMH2A5IF6HBGK4WNYEFVWD65M",
+      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "deployTx": "0167b4878a6c678340dd54d45d1ad160c49775e98ed2bf5fe56629d385b47c8c",
+      "ledger": 6417106,
+      "tokenLabel": "native XLM SAC"
+    },
+    "USDC": {
+      "contractId": "CC4727ZUZPXVJWVL6LO3YSCNXXVUWEWGUIRWABLKVHSSOAEOGAB4E64C",
+      "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "deployTx": "5d6ef706bee7fc8ca9a953dae3105a6e89a2148d545e744fa1a28f9a448489b7",
+      "ledger": 6417107,
+      "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
+    }
+  },
+  "contractId": "CD2IFQ62U2IJND4VBQ3CEYTN2DW2UCOMMH2A5IF6HBGK4WNYEFVWD65M",
+  "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "deployTx": "0167b4878a6c678340dd54d45d1ad160c49775e98ed2bf5fe56629d385b47c8c",
+  "ledger": 6417106,
+  "note": "v4: only recorded buyer can release (buyer auth, seller rejected error 8), timelock 10 minutes to 30 days, random invoice ids, seller stored only as sha256 commitment. Admin secret in relayer/.env (gitignored). Earlier vaults superseded.",
+  "e2e": {
+    "date": "2026-12-24",
+    "directFundInvoice": "13575867547211879671",
+    "createTx": "d00eba78075411af16623ea96cb55ee47b0ef9b2ed26f839535b3ac6b55c361d",
+    "fundTx": "2498c83ac21cc92ff9056c6b695b1bf2ee2b3314e08adab53bf045772adf471a",
+    "sellerClaimRejected": "Error(Contract, #8) BuyerMismatch",
+    "buyerClaimTx": "879746bde311def0517162c65dab9a5567db20512bb8d1d59a149fa8fff7a1e1",
+    "muxedInvoice": "1369238010365041225",
+    "muxedCreateTx": "c3c3fe45f412089e40ca7a749c442e4bf703ec43cb36ba69a8f27e8daca7b4a4",
+    "muxedPayTx": "cdb6b0dd798d94f3f761ef81cc51065cc184972b13c053d129d6c0429c5d133a",
+    "creditTx": "72748870b13b14406045e7aaa9a248bb6721b76990191a4397027de0e638ca38",
+    "muxedSellerClaimRejected": "Error(Contract, #8) BuyerMismatch",
+    "muxedBuyerClaimTx": "011f3e22b402bd0f2259885101b8b9b03ff95e4d110369e0e6530b38a6ef98b2"
+  }
+}
