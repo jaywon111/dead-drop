@@ -31,7 +31,7 @@ No environment variables and no secrets are needed for the demo.
 
 Optional parts, only if you want them:
 
-    cd contracts/escrow && cargo test          # contract tests, 15 pass
+    cd contracts/escrow && cargo test          # contract tests, 17 pass
     cd cli && npm install && npm test           # CLI tests, 8 pass
     cd relayer && npm install && npm test       # relayer tests, 18 pass
     cd web && npm run build                     # production web build
@@ -113,8 +113,18 @@ File never goes in vault. Vault only holds money.
    Contract checks code and payout hashes. Nobody can divert it.
 6. No delivery: buyer refunds before deadline. Only buyer, only
    before deadline.
-7. Buyer does nothing: at deadline anyone auto releases, seller
-   paid. Silence is acceptance. After deadline refund closes.
+7. Seller marks delivered (release code proves seller side, optional
+   proof hash of tracking number, file hash or link timestamps claim).
+   Refund window shrinks to a check window, at most 24 hours, disclosed
+   to buyer before paying. Buyer can still refund if delivery is fake,
+   or release if good. This closes refund-after-delivery abuse without
+   an arbitrator: seller cannot be ghosted for 30 days after delivering,
+   buyer still gets a real check window.
+8. Buyer does nothing: at deadline anyone auto releases, seller
+   paid. Silence is acceptance. After deadline refund closes. A watcher
+   (relayer/src/watcher.ts, cron or GitHub Actions every 10 minutes)
+   calls auto release for watchlisted invoices so silence pays even if
+   nobody taps.
 
 That is all. No dispute freeze, no arbitrator, no grace period.
 Buyer must act before deadline to refund. Physical goods still need
@@ -170,11 +180,11 @@ refund before deadline still protects buyer.
 
 | | XLM vault | USDC vault |
 |---|---|---|
-| Escrow | CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L | CDZEO7W6WRP6OUZGF7FPGZ3CXESF4RLI7DBZUN3Y3356ZT4BT62IPXHJ |
+| Escrow | CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY | CDHREPUSM66URK6SSXPHIK3NXIGRBPXYIAKQFZTJS347XYJFFD63MQMI |
 | Token SAC | CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC | CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA |
 | Deploy tx | 39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355 | 5ed66b02fdb1e31f7222023ac18d5494157f7c3f09b9877828d5fcb0aa8b9ea2 |
 
-Wasm hash 1924f711031b970631942987d9b6d6349ee22d7614d508ab660785d16a3dd95c,
+Wasm hash d6c90b6b316b35e504a511cc3b4e50a0df9d2005126493b433e6c755198b24ca,
 14,833 bytes. Full record in deployment.json.
 
 Verified live E2E on v6 vaults, 2026-12-24:
@@ -193,8 +203,17 @@ Verified live E2E on v6 vaults, 2026-12-24:
   release tx 8d3401b67458aba0c51270524887ec7dfb06f644a9e55a2a5cbf8e9ec9d139eb,
   status Claimed, seller paid by silence.
 
-USDC vault deployed from the same wasm. Full USDC pay and claim flow not
-exercised live, it needs testnet USDC funds. Code path is identical.
+USDC full flow exercised live 2026-12-24 on v7: buyer acquired testnet
+USDC on the Stellar DEX (tx a97a357ff2e67ad6054f1de3ed928081d13f1ee8296504997006607ea689f168), created and funded
+5 USDC invoice 1245096534705087320 (fund tx 0e8ca5809d37d698b28baee357e797c5d8174fa6c4649810ad86efe54f5b9b0a),
+seller marked delivered with proof hash (tx 7f8e9359ab29bb4852403d551af76288b07c26b927edb39114e104374afe15ba),
+buyer released (tx 64d707fb2fa90b0bbba1a1a938e40b89fbae22f834dba558ac08e8f063bb8e26), seller balance 5 USDC.
+
+Mark delivered live: XLM invoice 740473811431356789 funded, marked
+delivered with tracking proof hash (tx 075629afc490923e7011c0f8f50816ac27000eaee99c5ab68ba087322d0a449a),
+buyer refunded inside check window (tx 581d5efcbe962db1823ffa8868b44f92f5724672806f400167f09e491e7c7307).
+XLM invoice 9048859252810912665 marked delivered then released
+(tx fa32eb9d9554f0abe37c3b352a07667f4c2d92f6f0404c99c8e16ec979ecb26f).
 
 ## Trust model
 
@@ -254,9 +273,19 @@ release after deadline needs no code, pays only committed seller.
 The live demo does not need you to run this. It is the watcher that
 credits plain W address payments automatically.
 
+## Competitors, honest table
+
+| Option | Fresh address per deal | Escrow both sides | Delivery check window | Cost per deal | Weakness |
+|---|---|---|---|---|---|
+| Reused Stellar address | No | No | No | Free | Public revenue and client graph |
+| New escrow contract per deal | Yes | Depends | Depends | Deploy plus rent each time | Expensive, slow |
+| Centralised escrow platforms | No, platform account | Yes, arbitrator | Dispute process | Fees, KYC, custody | Trust, geography, fees |
+| Payment links (Stripe etc) | No | No, chargebacks | No | Fees | No crypto settlement privacy |
+| Dead-Drop | Yes, W address per invoice | Yes, buyer release, refund, silence pays | Yes, mark delivered max 24h | One vault, no per deal deploy | Amount and timing public, testnet |
+
 ## Tests
 
-- Contract: cargo test, 15 of 15 pass. Random id, seller hidden,
+- Contract: cargo test, 17 of 17 pass. Random id, seller hidden,
   seller release and refund rejected, window bounds, early release,
   refund before deadline, refund too late, auto release on silence,
   muxed credit gate.

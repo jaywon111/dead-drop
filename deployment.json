@@ -1,31 +1,31 @@
 {
   "network": "testnet",
-  "version": "v6 simple auto release + buyer refund before deadline",
-  "wasmHash": "1924f711031b970631942987d9b6d6349ee22d7614d508ab660785d16a3dd95c",
-  "wasmBytes": 14833,
+  "version": "v7 mark delivered check window",
+  "wasmHash": "d6c90b6b316b35e504a511cc3b4e50a0df9d2005126493b433e6c755198b24ca",
+  "wasmBytes": 17230,
   "admin": "GCDRAWO5TWNDPAIBSOK7IYWMID43V3GXHSMWIC6UFGNUMITVWB5YJN72",
-  "uploadTx": "30d95bc455047988899b63e555da84d397ec35ae1ddfd890f96935fc0811f3cb",
+  "uploadTx": "2ea461619809c61b32ba5966be25ba80479e6323b5248f2ca9c732525825ed05",
   "instances": {
     "XLM": {
-      "contractId": "CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L",
+      "contractId": "CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deployTx": "39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355",
-      "ledger": 6421014,
+      "deployTx": "fa91afb5efc424b45803a104166817ef7bf341d7c183e5ae3071fe2a7552cbfd",
+      "ledger": 6421856,
       "tokenLabel": "native XLM SAC"
     },
     "USDC": {
-      "contractId": "CDZEO7W6WRP6OUZGF7FPGZ3CXESF4RLI7DBZUN3Y3356ZT4BT62IPXHJ",
+      "contractId": "CDHREPUSM66URK6SSXPHIK3NXIGRBPXYIAKQFZTJS347XYJFFD63MQMI",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-      "deployTx": "5ed66b02fdb1e31f7222023ac18d5494157f7c3f09b9877828d5fcb0aa8b9ea2",
-      "ledger": 6421015,
+      "deployTx": "520ceed8f73aafb88f676aab2053535255bc7657b907a9be214962ea9004d48a",
+      "ledger": 6421857,
       "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
     }
   },
-  "contractId": "CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L",
+  "contractId": "CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY",
   "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTx": "39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355",
-  "ledger": 6421014,
-  "note": "v6 simple: window starts at payment. Buyer releases after delivery or refunds before deadline. Silence auto releases seller at deadline. No dispute, no arbitrator. Random ids, seller hash only. Admin secret in relayer/.env gitignored.",
+  "deployTx": "fa91afb5efc424b45803a104166817ef7bf341d7c183e5ae3071fe2a7552cbfd",
+  "ledger": 6421856,
+  "note": "v7: mark delivered shrinks refund window to max 24h check, proof hash optional, USDC full flow live via DEX-acquired testnet USDC.",
   "e2e": {
     "date": "2026-12-24",
     "seller": "GCCUA32ZQ3SUXQGMPM5XLNR3S66R6A2BRKBYMVELDNZC7DSEZ5A7FFLD",
@@ -82,5 +82,41 @@
       ],
       "creditTx": "a955a58074ffa98d4d2fc6f858b0a6c1a4d2e879d1cfe971bc89507898c9215d"
     }
+  },
+  "e2eV7": {
+    "seller": "GD5CBP7C7N7N2TJ6IW5DUY52HJCJ3CKWMA4Z3PVZENYOOR3BRKCMEGYP",
+    "buyer": "GCEP6E6RIGKDGOQ4723JMDBICGXCCJIGPKQA2MMAB7IPSKTSNBJPOTF2",
+    "xlmMarkRefund": {
+      "id": "740473811431356789",
+      "createTx": "816ed78c32b871d9638a725c304ada0c0eeb43b37af0b3b1ccd8e6c56f5ea095",
+      "fundTx": "8787277a365f6b0976035c14ee2ea85ccae350e6ca036c331f2b9ca65bbc6212",
+      "markTx": "075629afc490923e7011c0f8f50816ac27000eaee99c5ab68ba087322d0a449a",
+      "refundTx": "581d5efcbe962db1823ffa8868b44f92f5724672806f400167f09e491e7c7307"
+    },
+    "xlmMarkRelease": {
+      "id": "9048859252810912665",
+      "createTx": "ab8b1963ba85e930c7c5280cb8c0d1e01990801f7b7e7deb1914f04a860adfb0",
+      "fundTx": "2c79438ad803426dcf5938ce4595b399eca092e4c8dfd95733620daddccdb854",
+      "markTx": "8c71517a55f2d82a02b961a6b2eb7676608f97e9786b2fbd076722619263706d",
+      "claimTx": "fa32eb9d9554f0abe37c3b352a07667f4c2d92f6f0404c99c8e16ec979ecb26f"
+    },
+    "usdcDexTx": "a97a357ff2e67ad6054f1de3ed928081d13f1ee8296504997006607ea689f168",
+    "usdcFlow": {
+      "id": "1245096534705087320",
+      "createTx": "0d866a88df199788c39ef6e80fa648b13b161be0489ff294d3693da3cbbad533",
+      "fundTx": "0e8ca5809d37d698b28baee357e797c5d8174fa6c4649810ad86efe54f5b9b0a",
+      "markTx": "7f8e9359ab29bb4852403d551af76288b07c26b927edb39114e104374afe15ba",
+      "claimTx": "64d707fb2fa90b0bbba1a1a938e40b89fbae22f834dba558ac08e8f063bb8e26"
+    },
+    "sellerBalances": [
+      {
+        "asset": "USDC",
+        "balance": "5.0000000"
+      },
+      {
+        "asset": "XLM",
+        "balance": "10009.7312520"
+      }
+    ]
   }
 }

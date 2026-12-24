@@ -1,1 +1,27 @@
-{"bin":{"dead-drop-relayer":"./dist/index.js"},"dependencies":{"@stellar/stellar-sdk":"^17.4.0"},"description":"Dead-Drop autonomous muxed-payment relayer: watches SAC transfer events with to_muxed_id and credits matching Open invoices via admin_credit_muxed_payment (Stellar testnet)","devDependencies":{"@types/node":"^22.0.0","typescript":"^5.6.0"},"engines":{"node":">=20"},"name":"@dead-drop/relayer","private":true,"scripts":{"build":"tsc -p tsconfig.json","once":"node dist/index.js --once","start":"node dist/index.js","test":"npm run build && node --test test/*.test.mjs"},"type":"module","version":"0.1.0"}
+{
+  "bin": {
+    "dead-drop-relayer": "./dist/index.js"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0"
+  },
+  "description": "Dead-Drop autonomous muxed-payment relayer: watches SAC transfer events with to_muxed_id and credits matching Open invoices via admin_credit_muxed_payment (Stellar testnet)",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "@dead-drop/relayer",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "once": "node dist/index.js --once",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "watcher": "npm run build && node dist/watcher.js"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

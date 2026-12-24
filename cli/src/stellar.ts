@@ -17,7 +17,7 @@ import {
   nativeToScVal,
   rpc,
   scValToNative,
-  type xdr,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { decodeMuxedContract } from "./muxed.js";
 
@@ -569,4 +569,10 @@ export async function fundInvoice(args:{contractId:string;secret:string;buyer:st
 }
 export async function adminCreditMuxed(args:{contractId:string;secret:string;invoiceId:bigint;buyer:string;opts?:ClientOpts}):Promise<InvokeResult>{
   return invokeContract({contractId:args.contractId,method:"admin_credit_muxed_payment",params:[nativeToScVal(args.invoiceId,{type:"u64"}),new Address(args.buyer).toScVal()],secret:args.secret,...(args.opts?{opts:args.opts}:{})});
+}
+
+export async function markDelivered(args:{contractId:string;secret:string;invoiceId:bigint;preimage:Buffer;proofText?:string|undefined;opts?:ClientOpts}):Promise<InvokeResult>{
+  const {createHash}=await import("node:crypto");
+  const proof=args.proofText?xdr.ScVal.scvBytes(createHash("sha256").update(args.proofText).digest()):xdr.ScVal.scvVoid();
+  return invokeContract({contractId:args.contractId,secret:args.secret,method:"mark_delivered",params:[nativeToScVal(args.invoiceId,{type:"u64"}),nativeToScVal(args.preimage,{type:"bytes"}),proof],...(args.opts?{opts:args.opts}:{})});
 }

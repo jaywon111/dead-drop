@@ -29,6 +29,7 @@ import {
   autoReleaseInvoice,
   fundInvoice,
   adminCreditMuxed,
+  markDelivered,
   toJson,
   txLinks,
   verifyEventByContract,
@@ -384,6 +385,12 @@ async function main(argv: string[]): Promise<number> {
       const buyer = flag(args,"buyer"); if(!buyer) throw new Error("admin-credit requires --buyer G...");
       const result = await adminCreditMuxed({contractId:contractOf(args),secret:secretOf(args),invoiceId:invoiceIdOf(args),buyer,opts:clientOpts(args)});
       printInvokeResult("admin_credit_muxed_payment", result, json); return 0;
+    }
+    case "mark-delivered": {
+      checkFlags(args, ["contract","secret","id","invoice","invoice-id","release-code","proof"]);
+      const code=flag(args,"release-code"); if(!code) throw new Error("mark-delivered requires --release-code");
+      const result=await markDelivered({contractId:contractOf(args),secret:secretOf(args),invoiceId:invoiceIdOf(args),preimage:Buffer.from(code),proofText:flag(args,"proof"),opts:clientOpts(args)});
+      printInvokeResult("mark_delivered",result,json); return 0;
     }
     case "refund":
     case "refund-invoice": {

@@ -28,6 +28,7 @@ import {
   fromStroops,
   fundWithFriendbot,
   latestLedger,
+  markDelivered,
   loadOrCreateDemoWallet,
   payInvoice,
   proofByTxHash,
@@ -264,7 +265,8 @@ export default function App() {
   const [clVault, setClVault] = useState('');
   const [clPass, setClPass] = useState('');
   const [clAsset, setClAsset] = useState<AssetCode>('XLM');
-  const [claimBusy, setClaimBusy] = useState<'claim' | 'refund' | 'auto' | null>(null);
+  const [claimBusy, setClaimBusy] = useState<'claim' | 'refund' | 'auto' | 'delivered' | null>(null);
+  const [proofText, setProofText] = useState('');
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimResult, setClaimResult] = useState<{ hash: string; action: string } | null>(null);
   const [packetLoaded, setPacketLoaded] = useState(false);
@@ -671,14 +673,14 @@ export default function App() {
   }, [clId, clVault, clAsset]);
   useEffect(() => { refreshChain(); }, [refreshChain]);
 
-  const onClaim = async (action: 'claim' | 'refund' | 'auto') => {
+  const onClaim = async (action: 'claim' | 'refund' | 'auto' | 'delivered') => {
     setClaimError(null);
     setClaimResult(null);
     setClaimBusy(action);
     try {
       if (!/^\d+$/.test(clId.trim())) throw new Error('Invoice number must be a whole number.');
       const invoiceId = BigInt(clId.trim());
-      if (action === 'claim' && !clPass) throw new Error('Open the release link from the seller, or type the release code.');
+      if ((action === 'claim' || action === 'delivered') && !clPass) throw new Error('Open the release link from the seller, or type the release code.');
       if ((action === 'claim' || action === 'auto') && !clSeller.trim()) throw new Error('Open the release link from the seller. It carries the payout address.');
       const signer = await getSigner();
       const sellerAddress = clSeller.trim();
@@ -686,6 +688,7 @@ export default function App() {
       const res =
         action === 'claim' ? await claimInvoice({ signer, invoiceId, releaseCode: clPass, sellerAddress, asset: clAsset, vaultId })
         : action === 'auto' ? await autoReleaseInvoice({ signer, invoiceId, sellerAddress, asset: clAsset, vaultId })
+        : action === 'delivered' ? await markDelivered({ signer, invoiceId, releaseCode: clPass, proofText, asset: clAsset, vaultId })
         : await refundInvoice({ signer, invoiceId, asset: clAsset, vaultId });
       setClaimResult({ hash: res.hash, action });
       setPrHash(res.hash);
@@ -967,7 +970,7 @@ export default function App() {
                   {payStatusBusy && !payInv && <>Checking if this invoice is already paid…</>}
                   {payStatusError && <>{payStatusError}</>}
                   {ownInvoice && payInv?.status === 'Open' && <><strong>You created this invoice.</strong> Send the payment link to the buyer. Paying yourself is blocked.</>}
-                  {payInv?.status === 'Open' && !ownInvoice && <><strong>Waiting for payment.</strong> Nobody has paid this invoice yet. Protection window: {Math.round(Number(payInv.windowSecs) / 60)} minutes after you pay. Release after delivery, or refund before that deadline if nothing arrives.</>}
+                  {payInv?.status === 'Open' && !ownInvoice && <><strong>Waiting for payment.</strong> Nobody has paid this invoice yet. Protection window: {Math.round(Number(payInv.windowSecs) / 60)} minutes after you pay. Release after delivery, or refund before that deadline if nothing arrives. If seller marks delivered, your check window becomes at most 24 hours from then.</>}
                   {payInv?.status === 'Funded' && <><strong>Already paid. Do not pay again.</strong> Money is held safely{payInv.buyer ? <> by buyer {short(payInv.buyer, 8)}</> : ''}. {payInv.releaseAfter && <>Deadline: {new Date(Number(payInv.releaseAfter) * 1000).toLocaleString()}. Buyer releases after delivery or refunds before then. Silence pays seller at deadline.</>}</>}
                   {payInv?.status === 'Claimed' && <><strong>Already paid and released to the seller.</strong> This invoice is finished.</>}
                   {payInv?.status === 'Refunded' && <><strong>Refunded to the buyer.</strong> This invoice is finished. Do not pay it.</>}
@@ -1049,7 +1052,18 @@ export default function App() {
                     disabled={claimBusy !== null}>
                     {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release payment →'}
                   </button>
-                  {claimError && <div className="notice error" role="alert">{claimError}</div>}
+                  <div className="how" aria-label="Seller delivery">
+                <div>
+                  <h4>Seller delivered?</h4>
+                  <p>Seller only, uses release code from your link. Starts buyer check window, at most 24 hours. Buyer can still refund if delivery is fake.</p>
+                  <input className="mono" value={proofText} onChange={(e) => setProofText(e.target.value)} placeholder="Optional proof: tracking number, file hash, or link" aria-label="Delivery proof" />
+                  <button type="button" className="btn" onClick={() => onClaim('delivered')}
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded' || Boolean(chainInv?.deliveredAt)}>
+                    {claimBusy === 'delivered' ? <><span className="spin" /> Marking</> : chainInv?.deliveredAt ? 'Delivery marked' : 'Mark delivered'}
+                  </button>
+                </div>
+              </div>
+              {claimError && <div className="notice error" role="alert">{claimError}</div>}
                   {claimResult && claimResult.action === 'claim' && (
                     <div className="notice ok" role="status">
                       Released. Seller paid.<br />
@@ -1090,7 +1104,7 @@ export default function App() {
               {chainInv && (
                 <div className="notice" role="status">
                   {chainInv.status === 'Open' && <><strong>Not paid yet.</strong> Release and refund open after the buyer pays.</>}
-                  {chainInv.status === 'Funded' && <><strong>Paid. Money is held safely.</strong>{chainInv.releaseAfter && <> Deadline: {new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}.</>}</>}
+                  {chainInv.status === 'Funded' && <><strong>Paid. Money is held safely.</strong>{chainInv.deliveredAt ? <> Seller marked delivered{chainInv.hasProof ? ' with proof hash' : ''}. Buyer check deadline: </> : <> Deadline: </>}{chainInv.releaseAfter && <>{new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}.</>}</>}
                   {chainInv.status === 'Claimed' && <><strong>Finished.</strong> Seller has been paid.</>}
                   {chainInv.status === 'Refunded' && <><strong>Finished.</strong> Buyer has been refunded.</>}
                 </div>
@@ -1154,10 +1168,21 @@ export default function App() {
                   </button>
                 </div>
               </div>
+              <div className="how" aria-label="Seller delivery">
+                <div>
+                  <h4>Seller delivered?</h4>
+                  <p>Seller only, uses release code from your link. Starts buyer check window, at most 24 hours. Buyer can still refund if delivery is fake.</p>
+                  <input className="mono" value={proofText} onChange={(e) => setProofText(e.target.value)} placeholder="Optional proof: tracking number, file hash, or link" aria-label="Delivery proof" />
+                  <button type="button" className="btn" onClick={() => onClaim('delivered')}
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded' || Boolean(chainInv?.deliveredAt)}>
+                    {claimBusy === 'delivered' ? <><span className="spin" /> Marking</> : chainInv?.deliveredAt ? 'Delivery marked' : 'Mark delivered'}
+                  </button>
+                </div>
+              </div>
               {claimError && <div className="notice error" role="alert">{claimError}</div>}
               {claimResult && (
                 <div className="notice ok" role="status">
-                  {claimResult.action === 'claim' || claimResult.action === 'auto' ? 'Seller paid' : claimResult.action === 'refund' ? 'Refunded to buyer' : 'Done'}.<br />
+                  {claimResult.action === 'claim' || claimResult.action === 'auto' ? 'Seller paid' : claimResult.action === 'refund' ? 'Refunded to buyer' : claimResult.action === 'delivered' ? 'Delivery marked. Buyer check window started' : 'Done'}.<br />
                   <span className="hash-live">{claimResult.hash}</span><br />
                   <a href={labTxUrl(claimResult.hash)} target="_blank" rel="noreferrer">Stellar Lab ↗</a>{' '}
                   <a href={expertTxUrl(claimResult.hash)} target="_blank" rel="noreferrer">Stellar Expert ↗</a>

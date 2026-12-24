@@ -147,7 +147,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000071271"
+                    "u64": "9000087109"
                   }
                 ]
               },
@@ -183,6 +183,18 @@
                     "val": {
                       "u64": "1700000000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_proof"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -245,7 +257,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000095028"
+                    "u64": "9000102947"
                   }
                 ]
               },
@@ -281,6 +293,18 @@
                     "val": {
                       "u64": "1700000000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_proof"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -562,7 +586,7 @@
                 "symbol": "invoice_created"
               },
               {
-                "u64": "9000095028"
+                "u64": "9000102947"
               }
             ],
             "data": {

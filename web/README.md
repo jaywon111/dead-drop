@@ -18,8 +18,8 @@ The token is fixed when an escrow instance is deployed, so XLM and USDC
 invoices live in **different contracts** with separate invoice-id
 sequences. Defaults (overridable, see `.env.example`):
 
-- XLM vault: `CB2DJ5EMTALW5HF7ZEJKLDD6TS7JIE5LW7PG7IAHCE4FE7L4XXOAR32L`
-- USDC vault: `CDZEO7W6WRP6OUZGF7FPGZ3CXESF4RLI7DBZUN3Y3356ZT4BT62IPXHJ`
+- XLM vault: `CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY`
+- USDC vault: `CDHREPUSM66URK6SSXPHIK3NXIGRBPXYIAKQFZTJS347XYJFFD63MQMI`
 
 `escrowForAsset()` in `src/lib/config.ts` is the single source of truth.
 CREATE derives the `W...` deposit-slip address from the selected asset's

@@ -452,3 +452,48 @@ fn second_buyer_cannot_double_fund() {
     assert_eq!(token.balance(&fx.contract_id), AMOUNT);
     assert_eq!(escrow.get_invoice(&id).buyer, Some(fx.buyer.clone()));
 }
+
+#[test]
+fn mark_delivered_shrinks_refund_window() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    // 30 day window invoice
+    let id = random_id();
+    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600));
+    // cannot mark before funded
+    assert_eq!(escrow.try_mark_delivered(&id, &preimage(&env), &None), Err(Ok(Error::InvalidStatus)));
+    escrow.fund_invoice(&fx.buyer, &id);
+    // wrong code rejected
+    assert_eq!(escrow.try_mark_delivered(&id, &Bytes::from_slice(&env, b"wrong"), &None), Err(Ok(Error::InvalidPreimage)));
+    env.ledger().set_timestamp(NOW + 3600);
+    let proof = BytesN::from_array(&env, &env.crypto().sha256(&Bytes::from_slice(&env, b"tracking-123")).to_array());
+    let deadline = escrow.mark_delivered(&id, &preimage(&env), &Some(proof.clone()));
+    assert_eq!(deadline, NOW + 3600 + 24*3600);
+    let inv = escrow.get_invoice(&id);
+    assert_eq!(inv.delivered_at, Some(NOW+3600));
+    assert_eq!(inv.delivery_proof, Some(proof));
+    assert_eq!(inv.release_after, Some(deadline));
+    // once only
+    assert_eq!(escrow.try_mark_delivered(&id, &preimage(&env), &None), Err(Ok(Error::AlreadyDelivered)));
+    // refund still works inside check window
+    escrow.refund_invoice(&fx.buyer, &id);
+    assert_eq!(token.balance(&fx.buyer), BUYER_BALANCE);
+}
+
+#[test]
+fn after_check_window_refund_closes_auto_pays_seller() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    let id = random_id();
+    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600));
+    escrow.fund_invoice(&fx.buyer, &id);
+    let deadline = escrow.mark_delivered(&id, &preimage(&env), &None);
+    env.ledger().set_timestamp(deadline);
+    assert_eq!(escrow.try_refund_invoice(&fx.buyer, &id), Err(Ok(Error::RefundTooLate)));
+    escrow.auto_release_invoice(&id, &fx.seller);
+    assert_eq!(token.balance(&fx.seller), AMOUNT);
+}

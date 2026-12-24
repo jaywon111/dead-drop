@@ -63,7 +63,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "u64": "9000102947"
+                  "u64": "9000110866"
                 }
               ]
             }
@@ -202,7 +202,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000102947"
+                    "u64": "9000110866"
                   }
                 ]
               },
@@ -240,6 +240,18 @@
                     "val": {
                       "u64": "1700000000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_proof"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -306,7 +318,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000110866"
+                    "u64": "9000126704"
                   }
                 ]
               },
@@ -342,6 +354,18 @@
                     "val": {
                       "u64": "1700086400"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_proof"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

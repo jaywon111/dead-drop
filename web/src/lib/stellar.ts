@@ -64,7 +64,7 @@ import {
 export { IS_DEMO_MODE, ESCROW_CONTRACT_ID, assetForEscrow, escrowForAsset };
 export type { AssetCode };
 
-const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice', autoRelease: 'auto_release_invoice' } as const;
+const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice', autoRelease: 'auto_release_invoice', markDelivered: 'mark_delivered' } as const;
 
 export const server = new rpc.Server(RPC_URL);
 
@@ -696,6 +696,8 @@ export interface OnChainInvoice {
   fundedAt: bigint | null;
   releaseAfter: bigint | null;
   buyer: string | null;
+  deliveredAt: bigint | null;
+  hasProof: boolean;
 }
 
 export async function fetchInvoice(contractId: string, invoiceId: bigint): Promise<OnChainInvoice> {
@@ -713,6 +715,8 @@ export async function fetchInvoice(contractId: string, invoiceId: bigint): Promi
     fundedAt: optBig(v.funded_at),
     releaseAfter: optBig(v.release_after),
     buyer: typeof v.buyer === 'string' ? v.buyer : null,
+    deliveredAt: optBig(v.delivered_at),
+    hasProof: v.delivery_proof != null,
   };
 }
 
@@ -756,6 +760,21 @@ export async function autoReleaseInvoice(opts: {
   return invoke(opts.signer, contractId, ESCROW_FNS.autoRelease, [
     nativeToScVal(opts.invoiceId, { type: 'u64' }),
     new Address(opts.sellerAddress.trim().toUpperCase()).toScVal(),
+  ]);
+}
+
+export async function markDelivered(opts: {
+  signer: Signer; invoiceId: bigint; releaseCode: string; proofText?: string;
+  asset?: AssetCode; vaultId?: string;
+}): Promise<InvokeResult> {
+  const contractId = opts.vaultId ?? requireEscrow('Mark delivered', opts.asset ?? 'XLM');
+  const proofVal = opts.proofText?.trim()
+    ? xdr.ScVal.scvBytes(Buffer.from((await sha256Hex(opts.proofText.trim())).bytes))
+    : xdr.ScVal.scvVoid();
+  return invoke(opts.signer, contractId, ESCROW_FNS.markDelivered, [
+    nativeToScVal(opts.invoiceId, { type: 'u64' }),
+    nativeToScVal(new TextEncoder().encode(opts.releaseCode), { type: 'bytes' }),
+    proofVal,
   ]);
 }
 

@@ -63,7 +63,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "u64": "9000031676"
+                  "u64": "9000039595"
                 }
               ]
             }
@@ -202,7 +202,7 @@
                     "symbol": "Invoice"
                   },
                   {
-                    "u64": "9000031676"
+                    "u64": "9000039595"
                   }
                 ]
               },
@@ -240,6 +240,18 @@
                     "val": {
                       "u64": "1700000000"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_proof"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

@@ -102,6 +102,9 @@ pub const MAX_TIMELOCK_SECS: u64 = 30 * 24 * 3_600;
 /// Muxed payments already made are still credited by the admin,
 /// because those funds are already in the vault.
 pub const PAY_WINDOW_SECS: u64 = 30 * 24 * 3_600;
+/// After seller marks delivered, buyer check window: at most 24 hours,
+/// never longer than original window, disclosed before paying.
+pub const MAX_CHECK_SECS: u64 = 24 * 3_600;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -132,6 +135,8 @@ pub enum Error {
     RefundTooLate = 13,
     /// Auto release called before the protection window ended.
     AutoReleaseTooEarly = 14,
+    /// Delivery already marked, or marking after deadline.
+    AlreadyDelivered = 15,
 }
 
 #[contracttype]
@@ -171,6 +176,11 @@ pub struct Invoice {
     /// funded_at + window_secs. None while Open.
     pub release_after: Option<u64>,
     pub status: Status,
+    /// When seller marked delivered. None until then.
+    pub delivered_at: Option<u64>,
+    /// SHA256 of delivery proof text (tracking, file hash, link).
+    /// Proof itself stays off chain, hash timestamps the claim.
+    pub delivery_proof: Option<BytesN<32>>,
     /// Ledger timestamp at creation, for off-chain display/auditing.
     pub created_at: u64,
 }
@@ -221,6 +231,14 @@ pub struct InvoiceAutoReleased {
     pub invoice_id: u64,
 }
 
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvoiceDelivered {
+    #[topic]
+    pub invoice_id: u64,
+    pub check_deadline: u64,
+}
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -293,6 +311,8 @@ impl Escrow {
             funded_at: None,
             release_after: None,
             status: Status::Open,
+            delivered_at: None,
+            delivery_proof: None,
             created_at: now,
         };
         Self::save_invoice(&env, invoice_id, &invoice);
@@ -427,6 +447,52 @@ impl Escrow {
         InvoiceClaimed { invoice_id }
         .publish(&env);
         Ok(())
+    }
+
+    /// Seller marks delivered. Caller proves seller side by presenting
+    /// release code preimage (seller created it; buyer also has it in
+    /// link, marking only shrinks buyer's own refund window so buyer
+    /// has no incentive). No seller address revealed. Shrinks deadline
+    /// to min(original, now + check window). Buyer can still refund
+    /// or release inside check window. Once only, before deadline.
+    pub fn mark_delivered(
+        env: Env,
+        invoice_id: u64,
+        preimage: Bytes,
+        proof_hash: Option<BytesN<32>>,
+    ) -> Result<u64, Error> {
+        let mut invoice = Self::load_invoice(&env, invoice_id)?;
+        if invoice.status != Status::Funded {
+            return Err(Error::InvalidStatus);
+        }
+        if invoice.delivered_at.is_some() {
+            return Err(Error::AlreadyDelivered);
+        }
+        if preimage.is_empty() || preimage.len() > MAX_PREIMAGE_LEN {
+            return Err(Error::InvalidPreimage);
+        }
+        if env.crypto().sha256(&preimage).to_array() != invoice.commitment.to_array() {
+            return Err(Error::InvalidPreimage);
+        }
+        let now = env.ledger().timestamp();
+        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
+        if now >= release_after {
+            return Err(Error::AlreadyDelivered);
+        }
+        let check = core::cmp::min(MAX_CHECK_SECS, invoice.window_secs);
+        let new_deadline = core::cmp::min(release_after, now + check);
+        invoice.delivered_at = Some(now);
+        invoice.delivery_proof = proof_hash;
+        invoice.release_after = Some(new_deadline);
+        Self::save_invoice(&env, invoice_id, &invoice);
+        InvoiceDelivered { invoice_id, check_deadline: new_deadline }.publish(&env);
+        Ok(new_deadline)
+    }
+
+    /// Check window seconds for a protection window, for UI disclosure.
+    pub fn check_window_secs(env: Env, window_secs: u64) -> u64 {
+        let _ = env;
+        core::cmp::min(MAX_CHECK_SECS, window_secs)
     }
 
     /// Auto release after protection window. Permissionless to call;
