@@ -430,3 +430,25 @@ fn muxed_payment_needs_admin_credit_before_claim() {
     assert_eq!(token.balance(&fx.recipient), 0); // caller/bystander gets nothing
     assert_eq!(token.balance(&fx.contract_id), 0);
 }
+
+#[test]
+fn second_buyer_cannot_double_fund() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    let id = create(&env, &fx);
+    escrow.fund_invoice(&fx.buyer, &id);
+    // A different buyer in another browser must not pay again.
+    assert_eq!(
+        escrow.try_fund_invoice(&fx.recipient, &id),
+        Err(Ok(Error::InvalidStatus))
+    );
+    // Admin muxed credit also cannot re-fund a funded invoice.
+    assert_eq!(
+        escrow.try_admin_credit_muxed_payment(&id, &fx.recipient),
+        Err(Ok(Error::InvalidStatus))
+    );
+    assert_eq!(token.balance(&fx.contract_id), AMOUNT);
+    assert_eq!(escrow.get_invoice(&id).buyer, Some(fx.buyer.clone()));
+}

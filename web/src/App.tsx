@@ -254,6 +254,9 @@ export default function App() {
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [payResult, setPayResult] = useState<{ hash: string; ledger?: number } | null>(null);
+  const [payInv, setPayInv] = useState<OnChainInvoice | null>(null);
+  const [payStatusBusy, setPayStatusBusy] = useState(false);
+  const [payStatusError, setPayStatusError] = useState<string | null>(null);
 
   /* claim */
   const [clId, setClId] = useState('');
@@ -491,6 +494,9 @@ export default function App() {
         vaultId = ESCROW_CONTRACT_ID;
       } else {
         if (!vaultId) throw new Error(`No ${cAsset} escrow instance is configured.`);
+        if (signerMode === 'demo' && (balances.xlm === null || Number(balances.xlm) < 5)) {
+          await getFreeTestMoney('5');
+        }
         const signer = await getSigner();
         sellerAddress = signer.address;
         const res = await createInvoiceOnChain({
@@ -536,56 +542,121 @@ export default function App() {
     }
   }, [pW]);
 
-  /* The W... itself says which vault (hence which asset) it belongs to.
-     Sync the selectors so the user can't pay the wrong asset into it;
-     payInvoice() re-checks before submitting regardless. */
-  useEffect(() => {
-    if (decodedPay?.ok) {
-      const vaultAsset = assetForEscrow(decodedPay.contractId);
-      if (vaultAsset) {
-        setPAsset(vaultAsset);
-        setClAsset(vaultAsset);
-        setPrAsset(vaultAsset);
-      }
-      setClId(decodedPay.invoiceId.toString());
-      setClVault(decodedPay.contractId);
-      setPrId(decodedPay.invoiceId.toString());
-      fetchInvoice(decodedPay.contractId, decodedPay.invoiceId)
-        .then((inv) => setPAmount(fromStroops(inv.amountStroops)))
-        .catch(() => { /* amount stays manual if read fails */ });
+  const currentAddress = signerMode === 'demo' ? demoKp.publicKey() : external?.address ?? null;
+  const ownInvoice = Boolean(decodedPay?.ok && (
+    invoices.some((i) => i.id === decodedPay.invoiceId.toString() && i.w === decodedPay.w)
+    || (clSeller && currentAddress && clSeller.trim().toUpperCase() === currentAddress.toUpperCase())
+    || (receiptSeller && currentAddress && receipt && receipt.id === decodedPay.invoiceId.toString()
+      && receiptSeller.toUpperCase() === currentAddress.toUpperCase())
+  ));
+  const needsTestMoney = signerMode === 'demo' && pAsset === 'XLM' && Boolean(pAmount)
+    && (balances.xlm === null || Number(balances.xlm) < Number(pAmount) + 1);
+
+  const getFreeTestMoney = useCallback(async (needed?: string) => {
+    setFundBusy(true);
+    try {
+      const res = await fundWithFriendbot(demoKp.publicKey(), needed);
+      await refreshBalances(demoKp.publicKey());
+      setWalletMsg(res.message);
+      return res;
+    } finally {
+      setFundBusy(false);
+    }
+  }, [demoKp, refreshBalances]);
+
+  const refreshPayStatus = useCallback(async () => {
+    if (!decodedPay?.ok) { setPayInv(null); return null; }
+    setPayStatusBusy(true);
+    try {
+      const inv = await fetchInvoice(decodedPay.contractId, decodedPay.invoiceId);
+      setPayInv(inv);
+      setChainInv(inv);
+      setPAmount(fromStroops(inv.amountStroops));
+      setPayStatusError(null);
+      return inv;
+    } catch {
+      setPayInv(null);
+      setPayStatusError('Could not check if this invoice is already paid. Do not pay until the status loads. Tap Check status again.');
+      return null;
+    } finally {
+      setPayStatusBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decodedPay?.ok ? decodedPay.w : '']);
+
+  /* The W... itself says which vault (hence which asset) it belongs to.
+     Sync selectors, then read live status. Refresh on load, when the
+     tab regains focus, and every 10 seconds on the pay page, so a
+     payment made in another browser shows up here before a second pay. */
+  useEffect(() => {
+    if (decodedPay?.ok) {
+      const vaultAsset = assetForEscrow(decodedPay.contractId);
+      if (vaultAsset) { setPAsset(vaultAsset); setClAsset(vaultAsset); setPrAsset(vaultAsset); }
+      setClId(decodedPay.invoiceId.toString());
+      setClVault(decodedPay.contractId);
+      setPrId(decodedPay.invoiceId.toString());
+      refreshPayStatus();
+    } else {
+      setPayInv(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decodedPay?.ok ? decodedPay.w : '']);
+
+  useEffect(() => {
+    if (mode !== 'pay' && mode !== 'claim') return;
+    const refresh = () => { refreshPayStatus(); refreshChain(); };
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    const t = window.setInterval(refresh, 10000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, refreshPayStatus]);
 
   const onPay = async () => {
     setPayError(null);
     setPayResult(null);
     setPaying(true);
     try {
-      if (!decodedPay?.ok) throw new Error(decodedPay?.error ?? 'Paste the payment address from the seller first.');
-      toStroops(pAmount);
-      if (signerMode === 'demo') {
-        const bal = pAsset === 'XLM' ? balances.xlm : balances.usdc;
-        if (bal === null) {
-          throw new Error(
-            pAsset === 'XLM'
-              ? 'Practice wallet has no test money yet. Tap “Get free test money” in the wallet panel.'
-              : 'Practice wallet has no test USDC. Pay in XLM or use your own wallet.',
-          );
-        }
-        if (toStroops(pAmount) > toStroops(bal)) {
-          throw new Error(`Not enough test money: you have ${bal} ${pAsset}, need ${pAmount} ${pAsset}.`);
-        }
+      if (!decodedPay?.ok) throw new Error(decodedPay?.error ?? 'Paste the payment link from the seller first.');
+      if (ownInvoice) throw new Error('You created this invoice. Send the payment link to the buyer. You cannot pay yourself.');
+      const live = await refreshPayStatus();
+      if (!live) throw new Error('Could not check if this invoice is already paid. Do not pay yet. Tap Check status again.');
+      if (live.status !== 'Open') {
+        throw new Error(live.status === 'Funded'
+          ? 'Already paid. Money is held safely and waiting for delivery. Do not pay again.'
+          : live.status === 'Claimed'
+            ? 'Already paid and released to the seller. Do not pay again.'
+            : 'Already refunded to the buyer. Do not pay this invoice again.');
+      }
+      const amount = fromStroops(live.amountStroops);
+      if (signerMode === 'demo' && pAsset === 'XLM'
+        && (balances.xlm === null || Number(balances.xlm) < Number(amount) + 1)) {
+        setWalletMsg('Getting free test money first, then paying.');
+        await getFreeTestMoney(amount);
+      }
+      if (signerMode === 'demo' && pAsset === 'USDC'
+        && (balances.usdc === null || Number(balances.usdc) < Number(amount))) {
+        throw new Error('Practice wallet has no test USDC. Ask the seller for an XLM invoice, or connect your own wallet with test USDC.');
       }
       const signer = await getSigner();
-      const res = await payInvoice({ signer, w: pW, amount: pAmount, asset: pAsset });
+      if (clSeller && signer.address.toUpperCase() === clSeller.trim().toUpperCase()) {
+        throw new Error('You are the seller on this invoice. Send the payment link to the buyer.');
+      }
+      const res = await payInvoice({ signer, w: pW, amount, asset: pAsset });
       setPayResult(res);
       setPrHash(res.hash);
       setPrId(decodedPay.invoiceId.toString());
       setPrAsset(pAsset);
+      await refreshPayStatus();
       refreshBalances(demoKp.publicKey());
     } catch (e) {
       setPayError(describeError(e));
+      refreshPayStatus();
     } finally {
       setPaying(false);
     }
@@ -875,7 +946,7 @@ export default function App() {
               <div className="field">
                 <label htmlFor="p-amount">Amount</label>
                 <div className="amount-wrap">
-                  <input id="p-amount" inputMode="decimal" value={pAmount}
+                  <input id="p-amount" inputMode="decimal" value={pAmount} readOnly={Boolean(payInv)}
                     onChange={(e) => setPAmount(e.target.value)} placeholder="25" />
                   <select aria-label="Asset" value={pAsset} onChange={(e) => setPAsset(e.target.value as AssetCode)}>
                     <option value="XLM">XLM</option>
@@ -883,22 +954,69 @@ export default function App() {
                   </select>
                 </div>
                 <p className="hint">
+                  {payInv ? 'Exact amount from the invoice. It cannot be changed here.' : 'Amount loads from the invoice.'}
                   {signerMode === 'demo' && (
-                    <> · Practice balance: {balances.xlm === null ? 'not funded' : `${balances.xlm} XLM`}
+                    <> Practice balance: {balances.xlm === null ? 'no test money yet' : `${balances.xlm} XLM`}
                     {balances.usdc !== null && ` · ${balances.usdc} USDC`}</>
                   )}
                 </p>
               </div>
+
+              {decodedPay?.ok && (
+                <div className={`notice ${payInv?.status === 'Open' && !ownInvoice ? 'ok' : 'warn'}`} role="status">
+                  {payStatusBusy && !payInv && <>Checking if this invoice is already paid…</>}
+                  {payStatusError && <>{payStatusError}</>}
+                  {ownInvoice && payInv?.status === 'Open' && <><strong>You created this invoice.</strong> Send the payment link to the buyer. Paying yourself is blocked.</>}
+                  {payInv?.status === 'Open' && !ownInvoice && <><strong>Waiting for payment.</strong> Nobody has paid this invoice yet. Protection window: {Math.round(Number(payInv.windowSecs) / 60)} minutes after you pay. Release after delivery, or refund before that deadline if nothing arrives.</>}
+                  {payInv?.status === 'Funded' && <><strong>Already paid. Do not pay again.</strong> Money is held safely{payInv.buyer ? <> by buyer {short(payInv.buyer, 8)}</> : ''}. {payInv.releaseAfter && <>Deadline: {new Date(Number(payInv.releaseAfter) * 1000).toLocaleString()}. Buyer releases after delivery or refunds before then. Silence pays seller at deadline.</>}</>}
+                  {payInv?.status === 'Claimed' && <><strong>Already paid and released to the seller.</strong> This invoice is finished.</>}
+                  {payInv?.status === 'Refunded' && <><strong>Refunded to the buyer.</strong> This invoice is finished. Do not pay it.</>}
+                  <div style={{ marginTop: 10 }}>
+                    <button type="button" className="btn btn-small" onClick={refreshPayStatus} disabled={payStatusBusy}>
+                      {payStatusBusy ? 'Checking…' : 'Check status again'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {needsTestMoney && payInv?.status === 'Open' && !ownInvoice && (
+                <div className="notice warn" role="status">
+                  Your practice wallet does not have enough test money yet.
+                  Tap the pay button below and we will get free test money first, then pay. One tap.
+                  <div style={{ marginTop: 10 }}>
+                    <button type="button" className="btn btn-small" disabled={fundBusy}
+                      onClick={async () => { try { await getFreeTestMoney(pAmount); } catch (e) { setPayError(describeError(e)); } }}>
+                      {fundBusy ? 'Getting test money…' : 'Get free test money now'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {signerPicker}
 
               
 
               <button type="button" className="btn btn-primary" onClick={onPay}
-                disabled={paying || !decodedPay?.ok}>
-                {paying ? <><span className="spin" /> Paying</> : `Pay ${pAmount || '-'} ${pAsset} →`}
+                disabled={paying || fundBusy || !decodedPay?.ok || ownInvoice || !payInv || payInv.status !== 'Open'}>
+                {paying ? <><span className="spin" /> {needsTestMoney ? 'Getting test money, then paying' : 'Paying'}</>
+                  : ownInvoice ? 'You created this invoice'
+                  : payInv && payInv.status !== 'Open' ? 'Already paid. Do not pay again'
+                  : !payInv ? 'Checking payment status…'
+                  : needsTestMoney ? `Get free test money and pay ${pAmount || '-'} ${pAsset} →`
+                  : `Pay ${pAmount || '-'} ${pAsset} →`}
               </button>
-              {payError && <div className="notice error" role="alert">{payError}</div>}
+              {payError && (
+                <div className="notice error" role="alert">
+                  {payError}
+                  {needsTestMoney && (
+                    <div style={{ marginTop: 10 }}>
+                      <button type="button" className="btn btn-small" disabled={fundBusy}
+                        onClick={async () => { try { await getFreeTestMoney(pAmount); setPayError(null); } catch (e) { setPayError(describeError(e)); } }}>
+                        {fundBusy ? 'Getting test money…' : 'Get free test money'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               {payResult && (
                 <div className="notice ok" role="status">
                   Paid and held safely. When your delivery arrives, release it right here. No need to switch tabs.<br />
@@ -971,8 +1089,10 @@ export default function App() {
               <p className="hint">Pick the money type on the invoice.</p>
               {chainInv && (
                 <div className="notice" role="status">
-                  Status: <strong>{chainInv.status}</strong>
-                  {chainInv.releaseAfter && <> · Auto release to seller: {new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}</>}
+                  {chainInv.status === 'Open' && <><strong>Not paid yet.</strong> Release and refund open after the buyer pays.</>}
+                  {chainInv.status === 'Funded' && <><strong>Paid. Money is held safely.</strong>{chainInv.releaseAfter && <> Deadline: {new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}.</>}</>}
+                  {chainInv.status === 'Claimed' && <><strong>Finished.</strong> Seller has been paid.</>}
+                  {chainInv.status === 'Refunded' && <><strong>Finished.</strong> Buyer has been refunded.</>}
                 </div>
               )}
               <p className="hint">{packetLoaded ? 'Release details loaded from your link.' : 'Release link fills code and payout for you. Manual entry is below.'}</p>
@@ -1005,21 +1125,35 @@ export default function App() {
               <BearerWarning context="claim" />
               {signerPicker}
 
-              <div className="btn-row">
-                <button type="button" className="btn btn-primary" style={{ width: 'auto' }}
-                  onClick={() => onClaim('claim')} disabled={claimBusy !== null}>
-                  {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release after delivery'}
-                </button>
-                <button type="button" className="btn" onClick={() => onClaim('auto')}
-                  disabled={claimBusy !== null}>
-                  {claimBusy === 'auto' ? <><span className="spin" /> Paying seller</> : 'Auto release to seller'}
-                </button>
-                <button type="button" className="btn" onClick={() => onClaim('refund')}
-                  disabled={claimBusy !== null}>
-                  {claimBusy === 'refund' ? <><span className="spin" /> Refunding</> : 'Refund buyer'}
-                </button>
+              <div className="how" aria-label="Release choices">
+                <div>
+                  <h4>Got your delivery?</h4>
+                  <p>Buyer only. Pays the seller now.</p>
+                  <button type="button" className="btn btn-primary" style={{ width: 'auto' }}
+                    onClick={() => onClaim('claim')}
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded'}>
+                    {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release to seller'}
+                  </button>
+                </div>
+                <div>
+                  <h4>Nothing arrived?</h4>
+                  <p>Buyer only, before the deadline. Money returns to the buyer.</p>
+                  <button type="button" className="btn" onClick={() => onClaim('refund')}
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded'
+                      || Boolean(chainInv?.releaseAfter && Number(chainInv.releaseAfter) * 1000 <= Date.now())}>
+                    {claimBusy === 'refund' ? <><span className="spin" /> Refunding</> : 'Refund me'}
+                  </button>
+                </div>
+                <div>
+                  <h4>Deadline passed?</h4>
+                  <p>Anyone can tap this after the deadline. Pays the seller because the buyer stayed silent.</p>
+                  <button type="button" className="btn" onClick={() => onClaim('auto')}
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded'
+                      || !chainInv?.releaseAfter || Number(chainInv.releaseAfter) * 1000 > Date.now()}>
+                    {claimBusy === 'auto' ? <><span className="spin" /> Paying seller</> : 'Pay seller after deadline'}
+                  </button>
+                </div>
               </div>
-              <p className="hint">Refund before deadline if no delivery. After deadline refund closes and auto release pays seller.</p>
               {claimError && <div className="notice error" role="alert">{claimError}</div>}
               {claimResult && (
                 <div className="notice ok" role="status">
@@ -1073,17 +1207,14 @@ export default function App() {
                 <span className="v">{short(external.address, 12)}</span></div>
             )}
             <div className="btn-row" style={{ marginTop: 16 }}>
-              <button type="button" className="btn" disabled={fundBusy}
+              <button type="button" className="btn" disabled={fundBusy || (balances.xlm !== null && Number(balances.xlm) >= 100)}
                 onClick={async () => {
-                  setFundBusy(true); setWalletMsg(null);
-                  try {
-                    await fundWithFriendbot(demoKp.publicKey());
-                    await refreshBalances(demoKp.publicKey());
-                    setWalletMsg('Free test money added.');
-                  } catch (e) { setWalletMsg(describeError(e)); }
-                  finally { setFundBusy(false); }
+                  setWalletMsg(null);
+                  try { await getFreeTestMoney(); } catch (e) { setWalletMsg(describeError(e)); }
                 }}>
-                {fundBusy ? <><span className="spin" /> Getting test money</> : 'Get free test money'}
+                {fundBusy ? <><span className="spin" /> Getting test money</>
+                  : balances.xlm !== null && Number(balances.xlm) >= 100 ? 'You have enough test money'
+                  : 'Get free test money'}
               </button>
               <button type="button" className="btn" disabled={balanceBusy}
                 onClick={() => refreshBalances(demoKp.publicKey())}>
@@ -1099,6 +1230,7 @@ export default function App() {
                 New practice wallet
               </button>
             </div>
+            <p className="hint">Friendbot sends a fixed 10,000 fake test XLM. It is not real money or real supply. We only ask when your balance is low, so repeated taps do not keep adding 10,000.</p>
             {walletMsg && <div className="notice warn" role="status">{walletMsg}</div>}
           </section>
 

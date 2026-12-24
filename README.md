@@ -31,7 +31,7 @@ No environment variables and no secrets are needed for the demo.
 
 Optional parts, only if you want them:
 
-    cd contracts/escrow && cargo test          # contract tests, 14 pass
+    cd contracts/escrow && cargo test          # contract tests, 15 pass
     cd cli && npm install && npm test           # CLI tests, 8 pass
     cd relayer && npm install && npm test       # relayer tests, 18 pass
     cd web && npm run build                     # production web build
@@ -97,9 +97,15 @@ File never goes in vault. Vault only holds money.
 2. Seller copies one message to buyer: payment link first, release
    link second. Release cannot work before payment. Only buyer who
    paid can release or refund, so both links together are safe.
-3. Buyer opens payment link, sees amount from chain, pays W address.
-   Money locks in vault tagged with invoice number. Relayer credits
-   automatically, or buyer funds directly with no relayer trust.
+3. Buyer opens payment link, sees amount and live status from chain.
+   Pay calls fund_invoice on the vault: exact amount pulled, buyer
+   recorded, invoice marked Funded in one transaction. A second pay,
+   from any browser, is rejected on chain. The pay page refreshes
+   status on load, focus, and every 10 seconds, and blocks the seller
+   paying their own invoice. Plain W address transfer plus relayer
+   credit remains only as a fallback for wallets that cannot call
+   the contract.
+   Money locks in vault tagged with invoice number.
    Window starts at payment.
 4. Seller sees funded, delivers file. Seller cannot touch money yet
    and cannot release themselves.
@@ -250,7 +256,7 @@ credits plain W address payments automatically.
 
 ## Tests
 
-- Contract: cargo test, 14 of 14 pass. Random id, seller hidden,
+- Contract: cargo test, 15 of 15 pass. Random id, seller hidden,
   seller release and refund rejected, window bounds, early release,
   refund before deadline, refund too late, auto release on silence,
   muxed credit gate.

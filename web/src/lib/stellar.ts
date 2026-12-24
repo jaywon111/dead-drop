@@ -403,13 +403,35 @@ export function resetDemoWallet(): Keypair {
   return kp;
 }
 
-export async function fundWithFriendbot(address: string): Promise<void> {
+export const TEST_MONEY_ENOUGH_XLM = 100;
+/**
+ * Friendbot always sends a fixed 10,000 fake testnet XLM. That is not
+ * real supply and cannot be split, but repeated clicks are wasteful and
+ * rate limited, so we only ask when balance is below what is needed
+ * (or below 100 XLM for general demo use). One call is more than enough
+ * for normal invoices.
+ */
+export async function fundWithFriendbot(
+  address: string,
+  neededXlm?: string,
+): Promise<{ funded: boolean; balance: string | null; message: string }> {
+  const before = await fetchBalances(address).catch(() => ({ xlm: null, usdc: null }));
+  const needed = neededXlm ? Number(neededXlm) + 2 : TEST_MONEY_ENOUGH_XLM;
+  if (before.xlm !== null && Number(before.xlm) >= needed) {
+    return { funded: false, balance: before.xlm, message: `You already have ${before.xlm} test XLM. That is more than enough, so no new test money was requested.` };
+  }
   const res = await fetch(`${FRIENDBOT_URL}/?addr=${encodeURIComponent(address)}`);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    if (/already|exists|funded/i.test(body)) return; // already funded is fine
-    throw new Error(`Friendbot failed (${res.status}). ${body.slice(0, 160)}`);
+    if (/already|exists|funded/i.test(body)) {
+      const after = await fetchBalances(address).catch(() => before);
+      return { funded: false, balance: after.xlm, message: 'This practice wallet already has test money.' };
+    }
+    if (res.status === 429) throw new Error('Free test money is busy right now. Wait a minute and tap again.');
+    throw new Error('Could not get free test money. Check your connection and tap again.');
   }
+  const after = await fetchBalances(address).catch(() => ({ xlm: null, usdc: null }));
+  return { funded: true, balance: after.xlm, message: 'Free test money added. Friendbot sends a fixed 10,000 fake test XLM, so you will not need to tap again for normal invoices.' };
 }
 
 export interface Balances {
@@ -497,7 +519,9 @@ export function describeError(e: unknown): string {
   const raw = e instanceof Error ? e.message : '';
   if (/fetch|network|ECONN|timeout|503|502|429/i.test(raw)) return 'Network unreachable. Retry in a moment.';
   if (/InvalidPreimage|Error\(Contract, #5\)/i.test(raw)) return 'Wrong release code. Check the code in the delivery and retry.';
-  if (/InvalidStatus|Error\(Contract, #4\)/i.test(raw)) return 'This invoice is not ready for that. It may be unpaid, already released, or refunded.';
+  if (/InvalidStatus|Error\(Contract, #4\)/i.test(raw)) return 'This invoice cannot do that now. It may already be paid, released, or refunded. Refresh the status and do not pay again.';
+  if (/insufficient|underfunded|balance.*low|tx_insufficient/i.test(raw)) return 'Not enough test money in this wallet. Tap Get free test money, then try again.';
+  if (/already paid|already funded/i.test(raw)) return raw;
   if (/BuyerMismatch|Error\(Contract, #8\)/i.test(raw)) return 'Only the buyer who paid can do this. Sign in with the wallet that paid.';
   if (/RefundTooLate|Error\(Contract, #13\)/i.test(raw)) return 'Too late to refund. Deadline passed, payment auto releases to seller.';
   if (/AutoReleaseTooEarly|Error\(Contract, #14\)/i.test(raw)) return 'Too early. Auto release opens when the protection window ends.';
@@ -516,36 +540,51 @@ export function describeError(e: unknown): string {
 /* Flows                                                               */
 /* ------------------------------------------------------------------ */
 
-/** Pay a W... address via SAC transfer. */
+/**
+ * Pay an invoice through the escrow contract itself.
+ *
+ * Root cause fix: this used to send a plain SAC transfer to the W
+ * address. That moved money into the vault but never invoked the
+ * contract, so the invoice stayed Open until a relayer credited it.
+ * A second browser could pay again, and release failed as unpaid.
+ * fund_invoice pulls the exact amount, records the buyer, and marks
+ * Funded in the same transaction. A second fund is rejected on chain.
+ * The W address still identifies the vault and invoice in the link.
+ */
 export async function payInvoice(opts: {
   signer: Signer;
   w: string;
   amount: string;
   asset: AssetCode;
 }): Promise<InvokeResult> {
-  const decoded = decodeW(opts.w); // validate checksum before touching the network
-  // Vault check: the W... encodes WHICH escrow contract receives the money,
-  // and each escrow instance only ever pays out its own asset. Paying USDC
-  // into the XLM vault (or vice versa) strands the payment - the invoice
-  // in the other vault can never be credited with it. Refuse up front.
+  const decoded = decodeW(opts.w);
   const vaultAsset = assetForEscrow(decoded.contractId);
   if (vaultAsset && vaultAsset !== opts.asset) {
-    throw new Error(
-      `That address is for ${vaultAsset}, but you selected ${opts.asset}. Switch to ${vaultAsset}.`,
-    );
+    throw new Error(`That link is for ${vaultAsset}, not ${opts.asset}. Switch to ${vaultAsset}.`);
   }
   if (!vaultAsset) {
-    // Per seller vault: ask the vault itself which token it holds.
     const token = await fetchVaultToken(decoded.contractId).catch(() => null);
-    if (!token) throw new Error('Could not verify that vault on chain. Check the link and retry.');
+    if (!token) throw new Error('Could not check this invoice on the network. Check the link and retry.');
     if (token !== sacId(opts.asset)) {
       throw new Error(`That vault does not hold ${opts.asset}. Switch money type and retry.`);
     }
   }
-  return invoke(opts.signer, sacId(opts.asset), 'transfer', [
+  const invoice = await fetchInvoice(decoded.contractId, decoded.invoiceId);
+  if (invoice.status !== 'Open') {
+    throw new Error(
+      invoice.status === 'Funded'
+        ? 'Already paid. This invoice is funded and waiting for delivery. Do not pay again.'
+        : invoice.status === 'Claimed'
+          ? 'Already paid and released to the seller. Do not pay again.'
+          : 'Already refunded to the buyer. Do not pay this invoice again.',
+    );
+  }
+  if (toStroops(opts.amount) !== invoice.amountStroops) {
+    throw new Error(`This invoice is for ${fromStroops(invoice.amountStroops)} ${opts.asset}. Pay that exact amount.`);
+  }
+  return invoke(opts.signer, decoded.contractId, ESCROW_FNS.fund, [
     new Address(opts.signer.address).toScVal(),
-    new Address(opts.w.trim().toUpperCase()).toScVal(), // muxed contract ScAddress
-    nativeToScVal(toStroops(opts.amount), { type: 'i128' }),
+    nativeToScVal(decoded.invoiceId, { type: 'u64' }),
   ]);
 }
 
