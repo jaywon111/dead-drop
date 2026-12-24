@@ -61,6 +61,11 @@ interface Invoice {
   windowMins: number;
   demo: boolean;
   createTx?: string;
+  /* Seller-only, kept in this browser localStorage so tapping your
+     invoice can reveal the code and mark delivered. Never sent to a
+     server. Anyone using this browser profile can reveal it. */
+  code?: string;
+  seller?: string;
 }
 
 const INVOICES_KEY = 'dead-drop:invoices';
@@ -166,7 +171,7 @@ function BearerWarning({ context }: { context: 'create' | 'claim' }) {
         <strong>{context === 'create' ? 'One message to the buyer.' : 'Only release after delivery.'}</strong>{' '}
         {context === 'create'
           ? 'After creating, copy the one message on your receipt and send it. It has the payment link and the release link. Release cannot work before payment, and only the buyer who paid can release or refund.'
-          : 'Money always goes to the seller who created the invoice. No delivery? Refund before deadline instead. If you do nothing, seller is paid automatically at deadline.'}
+          : 'Money always goes to the seller who created the invoice. Refund opens if seller misses the delivery deadline, or in the check window after they mark if delivery is fake. Silence after check window pays seller.'}
       </p>
     </div>
   );
@@ -212,6 +217,37 @@ function SignerPicker({
           <strong>Testnet demo.</strong> No real money.
         </p>
       )}
+    </div>
+  );
+}
+
+function MarkDeliveredBox({ proofText, setProofText, onMark, busy, status, deliveredAt }: {
+  proofText: string; setProofText: (v: string) => void; onMark: () => void;
+  busy: boolean; status?: string; deliveredAt?: number | bigint | null;
+}) {
+  return (
+    <div className="mark-box">
+      <h4>Seller delivered?</h4>
+      <p>
+        Seller only. Mark delivered before or as you hand over the goods,
+        and before the delivery deadline. Delivering without marking is
+        your fault: after the deadline the buyer can refund and you can
+        no longer mark. Marking starts the buyer check window, at most
+        24 hours. Buyer can refund in that window if delivery is fake.
+      </p>
+      <input className="mono proof-input" value={proofText}
+        onChange={(e) => setProofText(e.target.value)}
+        placeholder="Optional proof: tracking number, file hash, or link"
+        aria-label="Delivery proof" autoComplete="off" spellCheck={false} />
+      <button type="button" className="btn" onClick={onMark}
+        disabled={busy || status !== 'Funded' || Boolean(deliveredAt)}>
+        {busy ? <><span className="spin" /> Marking</>
+          : deliveredAt ? 'Delivery marked'
+          : status === 'Funded' ? 'Mark delivered'
+          : status === 'Open' ? 'Waiting for buyer to pay first'
+          : 'Mark delivered'}
+      </button>
+      {status === 'Open' && <p className="hint">Mark delivered opens after the buyer pays.</p>}
     </div>
   );
 }
@@ -432,7 +468,7 @@ export default function App() {
       `Pay here: ${shareUrl}`,
       `After delivery, release here: ${releaseUrl}`,
       '',
-      `Money is held safely. Release only after you receive delivery. No delivery? Open release link and refund within ${receipt.windowMins} minutes of paying. If you do nothing, seller is paid automatically at deadline.`,
+      `Money is held safely. Seller must mark delivered within ${receipt.windowMins} minutes of you paying. Release after delivery. Refund opens if seller misses that deadline, or in the check window after they mark if delivery is fake. Silence after check window pays seller.`,
     ].join('\n');
   }, [receipt, shareUrl, releaseUrl]);
 
@@ -480,7 +516,7 @@ export default function App() {
     try {
       toStroops(cAmount); // validate
       const minutes = Number(cMinutes);
-      if (!Number.isFinite(minutes) || minutes < 10 || minutes > 43200) throw new Error('Protection window must be between 10 minutes and 30 days.');
+      if (!Number.isFinite(minutes) || minutes < 10 || minutes > 43200) throw new Error('Delivery window must be between 10 minutes and 30 days.');
       if (cPass.length < 8) throw new Error('Release code must be at least 8 characters.');
       const { hex, bytes } = await sha256Hex(cPass);
 
@@ -516,7 +552,7 @@ export default function App() {
         id: invoiceId.toString(), w, amount: cAmount, asset: cAsset,
         note: cNote.trim(), commitment: hex, contractId: vaultId,
         createdAt: now, windowMins: minutes,
-        demo: IS_DEMO_MODE, createTx,
+        demo: IS_DEMO_MODE, createTx, code: cPass, seller: sellerAddress,
       };
       setReceipt(inv);
       setReceiptCode(cPass);
@@ -527,6 +563,7 @@ export default function App() {
       saveInvoice(inv);
       setPW(w); setPAmount(cAmount); setPAsset(cAsset);
       setClId(inv.id); setClAsset(cAsset); setClVault(inv.contractId); setPrId(inv.id); setPrAsset(cAsset);
+      setClPass(cPass); setClSeller(sellerAddress);
     } catch (e) {
       setCreateError(describeError(e));
     } finally {
@@ -730,11 +767,26 @@ export default function App() {
   };
 
   const loadInvoice = (inv: Invoice) => {
+    /* Tapping your invoice opens your seller view: code reveal and
+       Mark delivered live here, no Release tab needed. */
     setReceipt(inv);
+    setReceiptCode(inv.code ?? null);
+    setReceiptSeller(inv.seller ?? null);
+    setShowReceiptCode(false);
     setPW(inv.w); setPAmount(inv.amount); setPAsset(inv.asset);
     setClId(inv.id); setClAsset(inv.asset); setClVault(inv.contractId); setPrId(inv.id); setPrAsset(inv.asset);
-    setMode('pay');
+    setClPass(inv.code ?? ''); setClSeller(inv.seller ?? '');
+    setClaimError(null); setClaimResult(null);
+    setMode('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const forgetSavedCode = (inv: Invoice) => {
+    const next = invoices.map((i) => i.id === inv.id && i.w === inv.w ? { ...i, code: undefined } : i);
+    setInvoices(next);
+    localStorage.setItem(INVOICES_KEY, JSON.stringify(next));
+    setReceipt({ ...inv, code: undefined });
+    setReceiptCode(null); setClPass('');
   };
 
   const signerPicker = (
@@ -765,7 +817,7 @@ export default function App() {
         <h1 aria-label="Dead-Drop"><KineticWord word="DEAD-" /><KineticWord word="DROP" outline /></h1>
         <div className="masthead-row">
           <p className="lede">
-            Money held safely until delivery. Buyer releases after delivery, or refunds before deadline if nothing arrives. Buyer does nothing, seller is paid automatically at deadline.
+            Money held safely until delivery. Seller marks delivered by the delivery deadline, buyer checks, then releases or refunds if fake. Missed deadline, buyer refunds.
           </p>
           <div className="masthead-meta">
             Money <b>Test only</b><br />
@@ -804,7 +856,7 @@ export default function App() {
             <section>
               <div className="section-head"><h2>Create an invoice</h2></div>
               <p className="section-sub">
-                Set the amount and protection window. Send the buyer one message with both links. That is all.
+                Set amount and delivery window. Send buyer one message with both links. Mark delivered before or as you deliver.
               </p>
 
               <div className="field">
@@ -827,10 +879,10 @@ export default function App() {
                     placeholder="For the logo job" maxLength={80} />
                 </div>
                 <div className="field">
-                  <label htmlFor="c-minutes">Protection window after payment (minutes, 10 to 43200)</label>
+                  <label htmlFor="c-minutes">Delivery window after payment (minutes, 10 to 43200)</label>
                   <input id="c-minutes" inputMode="numeric" value={cMinutes}
                     onChange={(e) => setCMinutes(e.target.value)} placeholder="4320" />
-                  <p className="hint">Starts when buyer pays. Buyer releases after delivery or refunds before deadline. Silence auto pays you at deadline. 60 = 1 hour, 1440 = 1 day, 4320 = 3 days.</p>
+                  <p className="hint">Starts when buyer pays. You must mark delivered inside this window, before or as you deliver. Then buyer gets a check window (at most 24 hours) to release or refund if fake. Miss the delivery window and buyer can refund. 60 = 1 hour, 1440 = 1 day, 4320 = 3 days.</p>
                 </div>
               </div>
 
@@ -885,7 +937,7 @@ export default function App() {
                     <ReceiptRow k="Vault" v={receipt.contractId} copy={receipt.contractId} delay={210} />
                     <ReceiptRow k="Code fingerprint (safe to share)" v={receipt.commitment} copy={receipt.commitment} delay={280} />
                     {receipt.note && <ReceiptRow k="Note" v={receipt.note} delay={350} />}
-                    <ReceiptRow k="Protection window" v={`${receipt.windowMins} minutes after payment. Silence then pays seller.`} delay={420} />
+                    <ReceiptRow k="Delivery window" v={`${receipt.windowMins} minutes after payment to mark delivered. Then buyer check window, at most 24 hours.`} delay={420} />
                     {receipt.createTx && (
                       <ReceiptRow k="Receipt" v={receipt.createTx} copy={receipt.createTx} accent delay={490} />
                     )}
@@ -893,10 +945,20 @@ export default function App() {
                       <div className="receipt-row" style={{ animationDelay: '520ms' }}>
                         <div className="k"><span>Release code. Hidden, reveal anytime</span><CopyBtn text={receiptCode} label="Copy code" /></div>
                         <div className="v big">{showReceiptCode ? receiptCode : '••••••••••••'}</div>
-                        <p className="hint">Your payout address is {receiptSeller ? short(receiptSeller, 8) : ''}. Code and payout ride in the release link below. Only buyer who paid can release or refund, so you cannot release it yourself.</p>
-                        <button type="button" className="btn btn-small" onClick={() => setShowReceiptCode((v) => !v)}>
-                          {showReceiptCode ? 'Hide code' : 'Reveal code'}
-                        </button>
+                        <p className="hint">Saved only in this browser so you can get it back by tapping this invoice. Never sent to a server. Anyone using this browser can reveal it, so forget it on a shared device. Only buyer who paid can release or refund, so you cannot release it yourself.</p>
+                        <div className="btn-row">
+                          <button type="button" className="btn btn-small" onClick={() => setShowReceiptCode((v) => !v)}>
+                            {showReceiptCode ? 'Hide code' : 'Reveal code'}
+                          </button>
+                          <button type="button" className="btn btn-small" onClick={() => forgetSavedCode(receipt)}>
+                            Forget code on this browser
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {!receiptCode && (
+                      <div className="receipt-row">
+                        <p className="hint">No release code saved for this older invoice in this browser. Use the release link from when you created it. New invoices save the code here, hidden until you reveal it.</p>
                       </div>
                     )}
                     <div className="receipt-row" style={{ animationDelay: '545ms' }}>
@@ -915,11 +977,24 @@ export default function App() {
               )}
               {receipt && (
                 <div className="notice warn">
-                  Send the one message above now. If the buyer never releases
-                  and never refunds, you are paid automatically when the
-                  protection window ends.
-                  
+                  Send the one message above now. Mark delivered here before
+                  or as you deliver, inside the delivery window. After the
+                  buyer check window, silence pays you automatically.
                 </div>
+              )}
+              {receipt && receiptCode && (
+                <>
+                  <MarkDeliveredBox proofText={proofText} setProofText={setProofText}
+                    onMark={() => onClaim('delivered')} busy={claimBusy === 'delivered'}
+                    status={chainInv?.status} deliveredAt={chainInv?.deliveredAt} />
+                  {claimError && <div className="notice error" role="alert">{claimError}</div>}
+                  {claimResult?.action === 'delivered' && (
+                    <div className="notice ok" role="status">
+                      Delivery marked. Buyer check window started, at most 24 hours.<br />
+                      <span className="hash-live">{claimResult.hash}</span>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
@@ -970,8 +1045,8 @@ export default function App() {
                   {payStatusBusy && !payInv && <>Checking if this invoice is already paid…</>}
                   {payStatusError && <>{payStatusError}</>}
                   {ownInvoice && payInv?.status === 'Open' && <><strong>You created this invoice.</strong> Send the payment link to the buyer. Paying yourself is blocked.</>}
-                  {payInv?.status === 'Open' && !ownInvoice && <><strong>Waiting for payment.</strong> Nobody has paid this invoice yet. Protection window: {Math.round(Number(payInv.windowSecs) / 60)} minutes after you pay. Release after delivery, or refund before that deadline if nothing arrives. If seller marks delivered, your check window becomes at most 24 hours from then.</>}
-                  {payInv?.status === 'Funded' && <><strong>Already paid. Do not pay again.</strong> Money is held safely{payInv.buyer ? <> by buyer {short(payInv.buyer, 8)}</> : ''}. {payInv.releaseAfter && <>Deadline: {new Date(Number(payInv.releaseAfter) * 1000).toLocaleString()}. Buyer releases after delivery or refunds before then. Silence pays seller at deadline.</>}</>}
+                  {payInv?.status === 'Open' && !ownInvoice && <><strong>Waiting for payment.</strong> Nobody has paid this invoice yet. Seller has {Math.round(Number(payInv.windowSecs) / 60)} minutes after you pay to mark delivered. You cannot refund instantly after paying. Refund opens if they miss that deadline, or in your check window (at most 24 hours) after they mark, if delivery is fake. Release any time after real delivery.</>}
+                  {payInv?.status === 'Funded' && <><strong>Already paid. Do not pay again.</strong> Money is held safely{payInv.buyer ? <> by buyer {short(payInv.buyer, 8)}</> : ''}. {payInv.deliveredAt && payInv.releaseAfter ? <>Seller marked delivered. Buyer check deadline: {new Date(Number(payInv.releaseAfter) * 1000).toLocaleString()}. Release, or refund before then if fake. Silence then pays seller.</> : payInv.deliveryDeadline ? <>Seller must mark delivered by {new Date(Number(payInv.deliveryDeadline) * 1000).toLocaleString()}. Refund is locked until then, then opens if they missed it.</> : null}</>}
                   {payInv?.status === 'Claimed' && <><strong>Already paid and released to the seller.</strong> This invoice is finished.</>}
                   {payInv?.status === 'Refunded' && <><strong>Refunded to the buyer.</strong> This invoice is finished. Do not pay it.</>}
                   <div style={{ marginTop: 10 }}>
@@ -1047,22 +1122,14 @@ export default function App() {
                         spellCheck={false} autoComplete="off" />
                     </div>
                   </details>
-                  <p className="hint">Only wallet that paid can release or refund. No delivery? Use Release tab to refund before deadline.</p>
+                  <p className="hint">Only wallet that paid can release or refund. Refund opens if seller misses delivery deadline, or in check window if fake.</p>
                   <button type="button" className="btn btn-primary" onClick={() => onClaim('claim')}
                     disabled={claimBusy !== null}>
                     {claimBusy === 'claim' ? <><span className="spin" /> Releasing</> : 'Release payment →'}
                   </button>
-                  <div className="how" aria-label="Seller delivery">
-                <div>
-                  <h4>Seller delivered?</h4>
-                  <p>Seller only, uses release code from your link. Starts buyer check window, at most 24 hours. Buyer can still refund if delivery is fake.</p>
-                  <input className="mono" value={proofText} onChange={(e) => setProofText(e.target.value)} placeholder="Optional proof: tracking number, file hash, or link" aria-label="Delivery proof" />
-                  <button type="button" className="btn" onClick={() => onClaim('delivered')}
-                    disabled={claimBusy !== null || chainInv?.status !== 'Funded' || Boolean(chainInv?.deliveredAt)}>
-                    {claimBusy === 'delivered' ? <><span className="spin" /> Marking</> : chainInv?.deliveredAt ? 'Delivery marked' : 'Mark delivered'}
-                  </button>
-                </div>
-              </div>
+                  <MarkDeliveredBox proofText={proofText} setProofText={setProofText}
+                onMark={() => onClaim('delivered')} busy={claimBusy === 'delivered'}
+                status={chainInv?.status} deliveredAt={chainInv?.deliveredAt} />
               {claimError && <div className="notice error" role="alert">{claimError}</div>}
                   {claimResult && claimResult.action === 'claim' && (
                     <div className="notice ok" role="status">
@@ -1081,9 +1148,9 @@ export default function App() {
             <section>
               <div className="section-head"><h2>Release payment</h2></div>
               <p className="section-sub">
-                Open release link seller sent. Release after delivery, refund
-                before deadline if nothing arrived, or do nothing and seller
-                is paid automatically at deadline.
+                Timeline: seller marks delivered by the delivery deadline,
+                buyer checks, then releases or refunds if fake. Seller
+                misses the deadline, buyer refunds.
               </p>
 
               <div className="field-row">
@@ -1104,7 +1171,7 @@ export default function App() {
               {chainInv && (
                 <div className="notice" role="status">
                   {chainInv.status === 'Open' && <><strong>Not paid yet.</strong> Release and refund open after the buyer pays.</>}
-                  {chainInv.status === 'Funded' && <><strong>Paid. Money is held safely.</strong>{chainInv.deliveredAt ? <> Seller marked delivered{chainInv.hasProof ? ' with proof hash' : ''}. Buyer check deadline: </> : <> Deadline: </>}{chainInv.releaseAfter && <>{new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}.</>}</>}
+                  {chainInv.status === 'Funded' && <><strong>Paid. Money is held safely.</strong>{chainInv.deliveredAt ? <> Seller marked delivered{chainInv.hasProof ? ' with proof hash' : ''}. Buyer check deadline: {chainInv.releaseAfter && <>{new Date(Number(chainInv.releaseAfter) * 1000).toLocaleString()}.</>} Refund before then if fake, silence after pays seller.</> : <> Seller has not marked delivered yet. Delivery deadline: {chainInv.deliveryDeadline && <>{new Date(Number(chainInv.deliveryDeadline) * 1000).toLocaleString()}.</>} Refund is locked until that deadline, then opens if seller missed it.</>}</>}
                   {chainInv.status === 'Claimed' && <><strong>Finished.</strong> Seller has been paid.</>}
                   {chainInv.status === 'Refunded' && <><strong>Finished.</strong> Buyer has been refunded.</>}
                 </div>
@@ -1151,34 +1218,34 @@ export default function App() {
                 </div>
                 <div>
                   <h4>Nothing arrived?</h4>
-                  <p>Buyer only, before the deadline. Money returns to the buyer.</p>
+                  <p>
+                    Refund opens in two cases only: seller misses the
+                    delivery deadline with no mark, or seller marked
+                    delivered and it is fake, inside your check window.
+                    Before that refund is locked, so nobody can pay,
+                    receive goods, and instantly refund.
+                  </p>
                   <button type="button" className="btn" onClick={() => onClaim('refund')}
                     disabled={claimBusy !== null || chainInv?.status !== 'Funded'
-                      || Boolean(chainInv?.releaseAfter && Number(chainInv.releaseAfter) * 1000 <= Date.now())}>
+                      || (chainInv?.deliveredAt
+                        ? Boolean(chainInv.releaseAfter && Number(chainInv.releaseAfter) * 1000 <= Date.now())
+                        : Boolean(chainInv?.deliveryDeadline && Number(chainInv.deliveryDeadline) * 1000 > Date.now()))}>
                     {claimBusy === 'refund' ? <><span className="spin" /> Refunding</> : 'Refund me'}
                   </button>
                 </div>
                 <div>
-                  <h4>Deadline passed?</h4>
-                  <p>Anyone can tap this after the deadline. Pays the seller because the buyer stayed silent.</p>
+                  <h4>Check window passed?</h4>
+                  <p>Only after seller marked delivered and buyer stayed silent through the check window. Anyone can tap this then.</p>
                   <button type="button" className="btn" onClick={() => onClaim('auto')}
-                    disabled={claimBusy !== null || chainInv?.status !== 'Funded'
+                    disabled={claimBusy !== null || chainInv?.status !== 'Funded' || !chainInv?.deliveredAt
                       || !chainInv?.releaseAfter || Number(chainInv.releaseAfter) * 1000 > Date.now()}>
-                    {claimBusy === 'auto' ? <><span className="spin" /> Paying seller</> : 'Pay seller after deadline'}
+                    {claimBusy === 'auto' ? <><span className="spin" /> Paying seller</> : 'Pay seller after check window'}
                   </button>
                 </div>
               </div>
-              <div className="how" aria-label="Seller delivery">
-                <div>
-                  <h4>Seller delivered?</h4>
-                  <p>Seller only, uses release code from your link. Starts buyer check window, at most 24 hours. Buyer can still refund if delivery is fake.</p>
-                  <input className="mono" value={proofText} onChange={(e) => setProofText(e.target.value)} placeholder="Optional proof: tracking number, file hash, or link" aria-label="Delivery proof" />
-                  <button type="button" className="btn" onClick={() => onClaim('delivered')}
-                    disabled={claimBusy !== null || chainInv?.status !== 'Funded' || Boolean(chainInv?.deliveredAt)}>
-                    {claimBusy === 'delivered' ? <><span className="spin" /> Marking</> : chainInv?.deliveredAt ? 'Delivery marked' : 'Mark delivered'}
-                  </button>
-                </div>
-              </div>
+              <MarkDeliveredBox proofText={proofText} setProofText={setProofText}
+                onMark={() => onClaim('delivered')} busy={claimBusy === 'delivered'}
+                status={chainInv?.status} deliveredAt={chainInv?.deliveredAt} />
               {claimError && <div className="notice error" role="alert">{claimError}</div>}
               {claimResult && (
                 <div className="notice ok" role="status">
@@ -1205,7 +1272,7 @@ export default function App() {
             <div>
               
               <h4>3 · Release</h4>
-              <p>Release after delivery. No delivery, refund before deadline. Silence pays seller.</p>
+              <p>Seller marks delivered by deadline, buyer checks, releases or refunds if fake. Missed deadline, buyer refunds.</p>
             </div>
           </div>
         </main>
@@ -1370,7 +1437,7 @@ export default function App() {
           {/* saved */}
           <section className="panel" data-reveal>
             <div className="panel-head"><span className="num">S</span><h3>Your invoices</h3></div>
-            <p className="panel-sub">Invoices made in this browser. Release codes are never saved here.</p>
+            <p className="panel-sub">Invoices you made in this browser. Tap one to open your seller view: reveal your release code and mark delivered there. Codes stay in this browser only, hidden until you reveal them.</p>
             {invoices.length === 0 && (
               <div className="empty">
                 <span className="micro-label">Nothing here yet</span>
@@ -1384,6 +1451,7 @@ export default function App() {
                   <span>#{inv.id.length > 14 ? `${inv.id.slice(0, 14)}…` : inv.id}</span>
                 </span>
                 {inv.note && <span className="note">{inv.note}</span>}
+                <span className="note">{inv.code ? 'Release code saved here, tap to reveal' : 'No code saved for this older invoice'}</span>
                 <span className="w">{inv.w}</span>
               </button>
             ))}

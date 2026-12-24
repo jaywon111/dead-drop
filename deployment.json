@@ -1,31 +1,31 @@
 {
   "network": "testnet",
-  "version": "v7 mark delivered check window",
-  "wasmHash": "d6c90b6b316b35e504a511cc3b4e50a0df9d2005126493b433e6c755198b24ca",
-  "wasmBytes": 17230,
-  "admin": "GCDRAWO5TWNDPAIBSOK7IYWMID43V3GXHSMWIC6UFGNUMITVWB5YJN72",
-  "uploadTx": "2ea461619809c61b32ba5966be25ba80479e6323b5248f2ca9c732525825ed05",
+  "version": "v8 delivery deadline, refund locked until missed deadline or check window dispute",
+  "wasmHash": "47d6d96ed6bb82b2470f66a42ed7f0a78f369ec51164fb57e6672bf105db8979",
+  "wasmBytes": 17473,
+  "admin": "GACKK2CM7E6TH6O6WMOAATYNPNPG3NH62ZAEOX7BUKRZMGBH3C3AQFMY",
+  "uploadTx": "0e0b0011161958d0c301a519f2bd3490a9149edaa2004c610fcf924ede409ad6",
   "instances": {
     "XLM": {
-      "contractId": "CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY",
+      "contractId": "CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deployTx": "fa91afb5efc424b45803a104166817ef7bf341d7c183e5ae3071fe2a7552cbfd",
-      "ledger": 6421856,
+      "deployTx": "c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8",
+      "ledger": 6422479,
       "tokenLabel": "native XLM SAC"
     },
     "USDC": {
-      "contractId": "CDHREPUSM66URK6SSXPHIK3NXIGRBPXYIAKQFZTJS347XYJFFD63MQMI",
+      "contractId": "CAHBOLZFRBIELKJCLBLKHPQBBKHUHQYPUMCKZK3W6TZTVY4ZMRIFNWWJ",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-      "deployTx": "520ceed8f73aafb88f676aab2053535255bc7657b907a9be214962ea9004d48a",
-      "ledger": 6421857,
+      "deployTx": "9c800482fca4a8b9954bf54814916ec181a66f89d229761f51e8d0f27b82c7e8",
+      "ledger": 6422480,
       "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
     }
   },
-  "contractId": "CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY",
+  "contractId": "CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH",
   "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTx": "fa91afb5efc424b45803a104166817ef7bf341d7c183e5ae3071fe2a7552cbfd",
-  "ledger": 6421856,
-  "note": "v7: mark delivered shrinks refund window to max 24h check, proof hash optional, USDC full flow live via DEX-acquired testnet USDC.",
+  "deployTx": "c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8",
+  "ledger": 6422479,
+  "note": "v8: refund locked before delivery deadline if unmarked; refund opens on missed deadline or fake delivery in check window; auto pay only after marked check window.",
   "e2e": {
     "date": "2026-12-24",
     "seller": "GCCUA32ZQ3SUXQGMPM5XLNR3S66R6A2BRKBYMVELDNZC7DSEZ5A7FFLD",
@@ -118,5 +118,14 @@
         "balance": "10009.7312520"
       }
     ]
+  },
+  "e2eV8": {
+    "invoice": "46677670683271661",
+    "createTx": "6c4699d1df3bd7a00f4ec31f82ec3718b85c351ff810cb8a38088fc9e886e9be",
+    "fundTx": "60e1deec474ee99df52dd8200e44c5de3f728e7353fa69abcc0e8a8d37bdbb75",
+    "instantRefundError": "Error(Contract, #6) RefundTooEarly",
+    "autoNoMarkError": "Error(Contract, #14)",
+    "markTx": "d8078f4f814151d468cce8632dd01e71dfce2d22f1cf2cd1ee7d68a7ac09274d",
+    "refundInCheckTx": "81e145c2b97f38c1c34fd552518aaf6aa0f366b2b6df835677d272f1c3978058"
   }
 }

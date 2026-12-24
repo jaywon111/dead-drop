@@ -29,22 +29,24 @@
 //!    use path 2 only for wallets/flows that can only make a plain payment,
 //!    and treat the admin key accordingly.
 //!
-//! # Release, refund and auto release (v6, simple)
+//! # Release, refund and auto release (v8, delivery deadline)
 //!
-//! Seller sets a protection window at creation (10 minutes to
-//! 30 days). It starts when buyer pays.
+//! Seller sets a delivery window at creation (10 minutes to 30 days).
+//! It starts when buyer pays. Seller must mark delivered before that
+//! delivery deadline, ideally before or with handing over the goods.
 //!
-//! Three outcomes only:
-//! 1. Buyer releases early with code after delivery. Only recorded
-//!    buyer, with authorization. Seller cannot release themselves.
-//! 2. Buyer refunds before deadline if seller never delivers. Only
-//!    recorded buyer, with authorization, only before release_after.
-//! 3. Buyer does nothing by deadline: anyone auto releases to
-//!    committed seller. Silence is acceptance.
+//! Timeline:
+//! 1. Paid, not marked, before delivery deadline: buyer can release
+//!    early if goods arrived, but cannot refund yet. Instant refund
+//!    after paying (or after secretly receiving goods) is blocked.
+//! 2. Seller marks delivered in time: buyer check window starts
+//!    (at most 24 hours). Buyer releases, or refunds if delivery is
+//!    fake. Silence after check window auto pays seller.
+//! 3. Delivery deadline passes with no mark: seller missed it. Buyer
+//!    can refund any time after that. Seller can no longer mark or
+//!    auto release. Delivering without marking is seller fault.
 //!
-//! No dispute freeze, no arbitrator, no grace period. Buyer must act
-//! before deadline to refund. After deadline refund is impossible
-//! and seller is paid. Release and auto release pay only committed
+//! No arbitrator. Release and auto release pay only committed
 //! seller, refund pays only recorded buyer. Nobody can divert funds.
 //!
 //! Admin has no function that can move funds directly. Its only
@@ -103,7 +105,7 @@ pub const MAX_TIMELOCK_SECS: u64 = 30 * 24 * 3_600;
 /// because those funds are already in the vault.
 pub const PAY_WINDOW_SECS: u64 = 30 * 24 * 3_600;
 /// After seller marks delivered, buyer check window: at most 24 hours,
-/// never longer than original window, disclosed before paying.
+/// never longer than delivery window, disclosed before paying.
 pub const MAX_CHECK_SECS: u64 = 24 * 3_600;
 
 #[contracterror]
@@ -117,7 +119,8 @@ pub enum Error {
     /// already-funded invoice, claiming an open one, double claim/refund).
     InvalidStatus = 4,
     InvalidPreimage = 5,
-    /// Reserved. Refund timing uses RefundTooLate in v6.
+    /// Refund before delivery deadline with no mark, or check window
+    /// has not opened refund yet.
     RefundTooEarly = 6,
     /// `fund_invoice` was called after the pay window (30 days from
     /// creation); the invoice price is stale, so it is rejected.
@@ -130,10 +133,10 @@ pub enum Error {
     InvalidSeller = 11,
     /// Invoice id 0 is reserved as a sentinel.
     InvalidId = 12,
-    /// Refund called at or after deadline. Too late: silence already
-    /// accepted delivery and seller auto release is open.
+    /// Refund after check window ended. Too late: silence accepted
+    /// the marked delivery and seller auto release is open.
     RefundTooLate = 13,
-    /// Auto release called before the protection window ended.
+    /// Auto release before check window ended, or with no mark.
     AutoReleaseTooEarly = 14,
     /// Delivery already marked, or marking after deadline.
     AlreadyDelivered = 15,
@@ -166,14 +169,15 @@ pub struct Invoice {
     pub amount: i128,
     /// SHA-256 of the claim preimage.
     pub commitment: BytesN<32>,
-    /// Protection window length in seconds, set at creation. Starts
-    /// at funding.
+    /// Delivery window length in seconds, set at creation. Starts
+    /// at funding. Seller must mark delivered inside it.
     pub window_secs: u64,
     /// Ledger timestamp when funds were locked. None while Open.
     pub funded_at: Option<u64>,
-    /// Deadline. Before it buyer can release or refund. At or after
-    /// it anyone auto releases to seller and refund closes.
-    /// funded_at + window_secs. None while Open.
+    /// Seller must mark delivered before this. funded_at + window.
+    pub delivery_deadline: Option<u64>,
+    /// Check window end, set only when seller marks delivered.
+    /// Refund open before it, auto release at or after it.
     pub release_after: Option<u64>,
     pub status: Status,
     /// When seller marked delivered. None until then.
@@ -272,7 +276,7 @@ impl Escrow {
     /// submit creation and the seller stays hidden until claim. Spam
     /// invoices move no funds and cost the creator storage rent.
     /// `commitment` is `SHA256(release code)`; `window_secs` is the
-    /// protection window, 10 minutes to 30 days, starting at funding.
+    /// delivery window, 10 minutes to 30 days, starting at funding.
     pub fn create_invoice(
         env: Env,
         invoice_id: u64,
@@ -309,6 +313,7 @@ impl Escrow {
             commitment,
             window_secs,
             funded_at: None,
+            delivery_deadline: None,
             release_after: None,
             status: Status::Open,
             delivered_at: None,
@@ -349,7 +354,8 @@ impl Escrow {
         invoice.status = Status::Funded;
         invoice.buyer = Some(buyer.clone());
         invoice.funded_at = Some(now);
-        invoice.release_after = Some(now + invoice.window_secs);
+        invoice.delivery_deadline = Some(now + invoice.window_secs);
+        invoice.release_after = None;
         Self::save_invoice(&env, invoice_id, &invoice);
 
         let token = Self::token_address(&env);
@@ -387,7 +393,8 @@ impl Escrow {
         invoice.status = Status::Funded;
         invoice.buyer = Some(buyer.clone());
         invoice.funded_at = Some(now);
-        invoice.release_after = Some(now + invoice.window_secs);
+        invoice.delivery_deadline = Some(now + invoice.window_secs);
+        invoice.release_after = None;
         Self::save_invoice(&env, invoice_id, &invoice);
 
         InvoiceFunded {
@@ -475,12 +482,14 @@ impl Escrow {
             return Err(Error::InvalidPreimage);
         }
         let now = env.ledger().timestamp();
-        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
-        if now >= release_after {
+        let delivery_deadline = invoice.delivery_deadline.ok_or(Error::InvalidStatus)?;
+        if now >= delivery_deadline {
+            // Missed delivery deadline. Buyer refund is open, seller
+            // cannot mark late and restart the clock.
             return Err(Error::AlreadyDelivered);
         }
         let check = core::cmp::min(MAX_CHECK_SECS, invoice.window_secs);
-        let new_deadline = core::cmp::min(release_after, now + check);
+        let new_deadline = now + check;
         invoice.delivered_at = Some(now);
         invoice.delivery_proof = proof_hash;
         invoice.release_after = Some(new_deadline);
@@ -507,7 +516,13 @@ impl Escrow {
         if invoice.status != Status::Funded {
             return Err(Error::InvalidStatus);
         }
-        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
+        // Auto release only after a marked delivery and its check
+        // window. No mark means no auto pay, even past delivery
+        // deadline: buyer refund is the open path then.
+        if invoice.delivered_at.is_none() {
+            return Err(Error::AutoReleaseTooEarly);
+        }
+        let release_after = invoice.release_after.ok_or(Error::AutoReleaseTooEarly)?;
         if env.ledger().timestamp() < release_after {
             return Err(Error::AutoReleaseTooEarly);
         }
@@ -545,9 +560,21 @@ impl Escrow {
         if invoice.buyer.as_ref() != Some(&buyer) {
             return Err(Error::BuyerMismatch);
         }
-        let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
-        if env.ledger().timestamp() >= release_after {
-            return Err(Error::RefundTooLate);
+        let now = env.ledger().timestamp();
+        if invoice.delivered_at.is_some() {
+            // Fake delivery dispute inside check window only.
+            let release_after = invoice.release_after.ok_or(Error::InvalidStatus)?;
+            if now >= release_after {
+                return Err(Error::RefundTooLate);
+            }
+        } else {
+            // No mark yet: refund unlocks only when seller misses
+            // the delivery deadline. Before that, instant refund
+            // (including after secretly receiving goods) is blocked.
+            let delivery_deadline = invoice.delivery_deadline.ok_or(Error::InvalidStatus)?;
+            if now < delivery_deadline {
+                return Err(Error::RefundTooEarly);
+            }
         }
         invoice.status = Status::Refunded;
         Self::save_invoice(&env, invoice_id, &invoice);

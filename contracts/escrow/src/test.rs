@@ -200,7 +200,8 @@ fn fund_invoice_enforces_deadline() {
     escrow.fund_invoice(&fx.buyer, &id);
     let invoice = escrow.get_invoice(&id);
     assert_eq!(invoice.funded_at, Some(NOW + 86_400));
-    assert_eq!(invoice.release_after, Some(NOW + 86_400 + 3_600));
+    assert_eq!(invoice.delivery_deadline, Some(NOW + 86_400 + 3_600));
+    assert_eq!(invoice.release_after, None);
     // Funding after the 30 day pay window is rejected.
     let id2 = create(&env, &fx);
     env.ledger().set_timestamp(NOW + 86_400 + 30 * 24 * 3_600 + 1);
@@ -281,79 +282,63 @@ fn claim_with_wrong_seller_address_fails() {
 }
 
 #[test]
-fn auto_release_pays_seller_after_window_silence_is_acceptance() {
+fn auto_release_only_after_marked_delivery_check_window() {
     let env = Env::default();
     let fx = setup(&env);
     let escrow = client(&env, &fx);
     let token = token_client(&env, &fx);
     let id = create(&env, &fx);
     escrow.fund_invoice(&fx.buyer, &id);
-    // Too early rejected.
-    assert_eq!(
-        escrow.try_auto_release_invoice(&id, &fx.seller),
-        Err(Ok(Error::AutoReleaseTooEarly))
-    );
+    assert_eq!(escrow.try_auto_release_invoice(&id, &fx.seller), Err(Ok(Error::AutoReleaseTooEarly)));
+    // Past delivery deadline with no mark: still no auto pay.
     env.ledger().set_timestamp(NOW + 3_600);
-    assert_eq!(
-        escrow.try_auto_release_invoice(&id, &fx.recipient),
-        Err(Ok(Error::InvalidSeller))
-    );
-    // Boundary: exactly at release_after, anyone can trigger, seller paid.
-    escrow.auto_release_invoice(&id, &fx.seller);
-    assert_eq!(escrow.get_invoice(&id).status, Status::Claimed);
+    assert_eq!(escrow.try_auto_release_invoice(&id, &fx.seller), Err(Ok(Error::AutoReleaseTooEarly)));
+    // Marked in time on a second invoice, silence after check pays.
+    let id2 = create(&env, &fx);
+    escrow.fund_invoice(&fx.buyer, &id2);
+    let deadline = escrow.mark_delivered(&id2, &preimage(&env), &None);
+    env.ledger().set_timestamp(deadline - 1);
+    assert_eq!(escrow.try_auto_release_invoice(&id2, &fx.seller), Err(Ok(Error::AutoReleaseTooEarly)));
+    env.ledger().set_timestamp(deadline);
+    assert_eq!(escrow.try_auto_release_invoice(&id2, &fx.recipient), Err(Ok(Error::InvalidSeller)));
+    escrow.auto_release_invoice(&id2, &fx.seller);
+    assert_eq!(escrow.get_invoice(&id2).status, Status::Claimed);
     assert_eq!(token.balance(&fx.seller), AMOUNT);
-    assert_eq!(token.balance(&fx.contract_id), 0);
-    // Terminal.
-    assert_eq!(
-        escrow.try_auto_release_invoice(&id, &fx.seller),
-        Err(Ok(Error::InvalidStatus))
-    );
-    assert_eq!(
-        escrow.try_refund_invoice(&fx.buyer, &id),
-        Err(Ok(Error::InvalidStatus))
-    );
 }
 
 #[test]
-fn buyer_refunds_before_deadline_if_no_delivery() {
+fn refund_locked_until_delivery_deadline_missed() {
     let env = Env::default();
     let fx = setup(&env);
     let escrow = client(&env, &fx);
     let token = token_client(&env, &fx);
     let id = create(&env, &fx);
     escrow.fund_invoice(&fx.buyer, &id);
-    // Only buyer can refund.
-    assert_eq!(
-        escrow.try_refund_invoice(&fx.seller, &id),
-        Err(Ok(Error::BuyerMismatch))
-    );
+    // Instant refund after pay blocked, even at deadline minus 1.
+    assert_eq!(escrow.try_refund_invoice(&fx.buyer, &id), Err(Ok(Error::RefundTooEarly)));
+    env.ledger().set_timestamp(NOW + 3_599);
+    assert_eq!(escrow.try_refund_invoice(&fx.buyer, &id), Err(Ok(Error::RefundTooEarly)));
+    // Only buyer can refund once unlocked.
+    env.ledger().set_timestamp(NOW + 3_600);
+    assert_eq!(escrow.try_refund_invoice(&fx.seller, &id), Err(Ok(Error::BuyerMismatch)));
+    // Seller cannot mark late to restart clock.
+    assert_eq!(escrow.try_mark_delivered(&id, &preimage(&env), &None), Err(Ok(Error::AlreadyDelivered)));
     escrow.refund_invoice(&fx.buyer, &id);
     assert_eq!(escrow.get_invoice(&id).status, Status::Refunded);
     assert_eq!(token.balance(&fx.buyer), BUYER_BALANCE);
-    assert_eq!(token.balance(&fx.seller), 0);
     assert_eq!(token.balance(&fx.contract_id), 0);
-    // Terminal.
-    assert_eq!(
-        escrow.try_auto_release_invoice(&id, &fx.seller),
-        Err(Ok(Error::InvalidStatus))
-    );
 }
 
 #[test]
-fn refund_too_late_after_deadline_auto_release_wins() {
+fn refund_after_check_window_too_late() {
     let env = Env::default();
     let fx = setup(&env);
     let escrow = client(&env, &fx);
-    let token = token_client(&env, &fx);
     let id = create(&env, &fx);
     escrow.fund_invoice(&fx.buyer, &id);
-    env.ledger().set_timestamp(NOW + 3_600);
-    assert_eq!(
-        escrow.try_refund_invoice(&fx.buyer, &id),
-        Err(Ok(Error::RefundTooLate))
-    );
-    escrow.auto_release_invoice(&id, &fx.seller);
-    assert_eq!(token.balance(&fx.seller), AMOUNT);
+    let deadline = escrow.mark_delivered(&id, &preimage(&env), &None);
+    env.ledger().set_timestamp(deadline);
+    assert_eq!(escrow.try_refund_invoice(&fx.buyer, &id), Err(Ok(Error::RefundTooLate)));
 }
 
 #[test]

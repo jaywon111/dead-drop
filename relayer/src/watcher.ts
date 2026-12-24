@@ -24,7 +24,7 @@ for(const w of list){
  try{
   const inv:any=await invoke(w.contract,"get_invoice",[nativeToScVal(BigInt(w.invoiceId),{type:"u64"})],true);
   const status=Array.isArray(inv.status)?inv.status[0]:inv.status;
-  const due=inv.release_after&&Number(inv.release_after)<=Math.floor(Date.now()/1000);
+  const due=inv.delivered_at&&inv.release_after&&Number(inv.release_after)<=Math.floor(Date.now()/1000);
   if(status==="Funded"&&due){const h=await invoke(w.contract,"auto_release_invoice",[nativeToScVal(BigInt(w.invoiceId),{type:"u64"}),new Address(w.seller).toScVal()]);console.log(JSON.stringify({invoiceId:w.invoiceId,autoReleased:h}));}
   else console.log(JSON.stringify({invoiceId:w.invoiceId,status,due:!!due}));
  }catch(e){console.error(JSON.stringify({invoiceId:w.invoiceId,error:String(e)}));}

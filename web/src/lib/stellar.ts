@@ -523,11 +523,11 @@ export function describeError(e: unknown): string {
   if (/insufficient|underfunded|balance.*low|tx_insufficient/i.test(raw)) return 'Not enough test money in this wallet. Tap Get free test money, then try again.';
   if (/already paid|already funded/i.test(raw)) return raw;
   if (/BuyerMismatch|Error\(Contract, #8\)/i.test(raw)) return 'Only the buyer who paid can do this. Sign in with the wallet that paid.';
-  if (/RefundTooLate|Error\(Contract, #13\)/i.test(raw)) return 'Too late to refund. Deadline passed, payment auto releases to seller.';
-  if (/AutoReleaseTooEarly|Error\(Contract, #14\)/i.test(raw)) return 'Too early. Auto release opens when the protection window ends.';
+  if (/RefundTooLate|Error\(Contract, #13\)/i.test(raw)) return 'Too late to refund. Check window ended, payment auto releases to seller.';
+  if (/AutoReleaseTooEarly|Error\(Contract, #14\)/i.test(raw)) return 'Too early. Auto release opens after seller marks delivered and the buyer check window ends.';
   if (/InvalidSeller|Error\(Contract, #11\)/i.test(raw)) return 'That payout address does not match this invoice. Check the address in the delivery.';
   if (/InvoiceExists|Error\(Contract, #10\)/i.test(raw)) return 'Invoice number clash. Retry, a new random number will be used.';
-  if (/RefundTooEarly|Error\(Contract, #6\)/i.test(raw)) return 'Too early to refund. The deadline has not passed yet.';
+  if (/RefundTooEarly|Error\(Contract, #6\)/i.test(raw)) return 'Refund is locked until the delivery deadline passes with no mark, or seller marks delivered and you dispute in the check window.';
   if (e instanceof Error) return e.message;
   try {
     return JSON.stringify(e).slice(0, 300);
@@ -694,6 +694,7 @@ export interface OnChainInvoice {
   status: string;
   windowSecs: bigint;
   fundedAt: bigint | null;
+  deliveryDeadline: bigint | null;
   releaseAfter: bigint | null;
   buyer: string | null;
   deliveredAt: bigint | null;
@@ -713,6 +714,7 @@ export async function fetchInvoice(contractId: string, invoiceId: bigint): Promi
     status,
     windowSecs: typeof v.window_secs === 'bigint' ? v.window_secs : 0n,
     fundedAt: optBig(v.funded_at),
+    deliveryDeadline: optBig(v.delivery_deadline),
     releaseAfter: optBig(v.release_after),
     buyer: typeof v.buyer === 'string' ? v.buyer : null,
     deliveredAt: optBig(v.delivered_at),

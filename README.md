@@ -91,7 +91,7 @@ address. No new contract per deal.
 Actual scenario, digital item: seller sells a logo file for 50 USDC.
 File never goes in vault. Vault only holds money.
 
-1. Seller creates invoice, sets protection window 10 minutes to
+1. Seller creates invoice, sets delivery window 10 minutes to
    30 days. App generates random invoice number and release code.
    Only hashes go on chain.
 2. Seller copies one message to buyer: payment link first, release
@@ -111,23 +111,22 @@ File never goes in vault. Vault only holds money.
    and cannot release themselves.
 5. Buyer checks delivery, opens release link, one tap releases.
    Contract checks code and payout hashes. Nobody can divert it.
-6. No delivery: buyer refunds before deadline. Only buyer, only
-   before deadline.
-7. Seller marks delivered (release code proves seller side, optional
-   proof hash of tracking number, file hash or link timestamps claim).
-   Refund window shrinks to a check window, at most 24 hours, disclosed
-   to buyer before paying. Buyer can still refund if delivery is fake,
-   or release if good. This closes refund-after-delivery abuse without
-   an arbitrator: seller cannot be ghosted for 30 days after delivering,
-   buyer still gets a real check window.
-8. Buyer does nothing: at deadline anyone auto releases, seller
-   paid. Silence is acceptance. After deadline refund closes. A watcher
+6. Refund is locked while seller still has time to deliver. Buyer
+   cannot pay, receive goods, and instantly refund.
+7. Seller marks delivered before or as they deliver, inside the
+   delivery window (release code proves seller side, optional proof
+   hash). Buyer check window starts, at most 24 hours, disclosed
+   before paying. Buyer refunds if delivery is fake, or releases if
+   good. Silence after check window auto pays seller.
+8. Seller misses delivery deadline with no mark: buyer refund opens
+   and stays open, seller can no longer mark or auto release.
+   Delivering without marking is seller fault. A watcher
    (relayer/src/watcher.ts, cron or GitHub Actions every 10 minutes)
    calls auto release for watchlisted invoices so silence pays even if
    nobody taps.
 
-That is all. No dispute freeze, no arbitrator, no grace period.
-Buyer must act before deadline to refund. Physical goods still need
+That is all. No arbitrator. Refund only on missed delivery deadline
+or fake delivery in check window. Physical goods still need
 tracking and quality checks outside app.
 
 ## Privacy model, honest version
@@ -174,20 +173,26 @@ only hurts the buyer who taps it before delivery. The UI says release
 only after delivery. The code is hidden by default on the receipt,
 reveal or copy anytime while the page is open, and is not saved after
 leaving. If buyer loses it, silence auto pays seller after deadline, and
-refund before deadline still protects buyer.
+refund on missed deadline still protects buyer.
 
 ## Live on testnet
 
 | | XLM vault | USDC vault |
 |---|---|---|
-| Escrow | CCGDIQTNFE2K2MV4SEAH6H6ZEY5MUNBO4JMRPESQCG3FNLTT3UMOQUIY | CDHREPUSM66URK6SSXPHIK3NXIGRBPXYIAKQFZTJS347XYJFFD63MQMI |
+| Escrow | CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH | CAHBOLZFRBIELKJCLBLKHPQBBKHUHQYPUMCKZK3W6TZTVY4ZMRIFNWWJ |
 | Token SAC | CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC | CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA |
-| Deploy tx | 39cc9a33bf5c5c0d361e02965889d439f87d407a117027e4819833bd6307a355 | 5ed66b02fdb1e31f7222023ac18d5494157f7c3f09b9877828d5fcb0aa8b9ea2 |
+| Deploy tx | c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8 | 9c800482fca4a8b9954bf54814916ec181a66f89d229761f51e8d0f27b82c7e8 |
 
-Wasm hash d6c90b6b316b35e504a511cc3b4e50a0df9d2005126493b433e6c755198b24ca,
-14,833 bytes. Full record in deployment.json.
+Wasm hash 47d6d96ed6bb82b2470f66a42ed7f0a78f369ec51164fb57e6672bf105db8979,
+17,473 bytes. Full record in deployment.json.
 
-Verified live E2E on v6 vaults, 2026-12-24:
+Verified live E2E on v8 vaults, 2026-12-24: invoice 46677670683271661
+funded (tx 60e1deec474ee99df52dd8200e44c5de3f728e7353fa69abcc0e8a8d37bdbb75),
+instant refund rejected error 6, auto release with no mark rejected
+error 14, seller marked delivered (tx d8078f4f814151d468cce8632dd01e71dfce2d22f1cf2cd1ee7d68a7ac09274d),
+buyer refunded in check window (tx 81e145c2b97f38c1c34fd552518aaf6aa0f366b2b6df835677d272f1c3978058).
+
+Earlier verified live E2E on v6 vaults, 2026-12-24:
 
 - Early release invoice 15660153234349262012, create tx
   ef36432ca1cafb3448b7b68475bc64808be1c59750e92c79bda5b851ef162a97, fund tx 12d979e8eda7a5d40505f4803ae2607336047e09e2b2ace047a4c90c73815938. Seller
@@ -230,8 +235,9 @@ Two funding paths:
   seller their own admin.
 
 Release code plus payout in release link can only be used by recorded
-buyer to release. Refund before deadline also buyer only. Auto
-release after deadline needs no code, pays only committed seller.
+buyer to release. Refund buyer only, only on missed delivery deadline or in check
+window. Auto release after marked check window needs no code, pays
+only committed seller.
 
 ## Technical notes
 
@@ -242,13 +248,14 @@ release after deadline needs no code, pays only committed seller.
   storage key, the host rejects that.
 - Commit reveal: SHA-256(release code) and SHA-256 seller commitment
   stored at creation. Both checked at claim.
-- Protection window bounds enforced in contract: window_secs between
+- Delivery window bounds enforced in contract: window_secs between
   600 seconds and 30 days, starting at funding. Pay window 30 days
   from creation for direct funding.
 - Buyer only release and refund: authorization required, anyone else
   rejected error 8, both funding paths.
-- Refund only before deadline, too late rejected error 13.
-- Auto release permissionless at or after deadline, early rejected
+- Refund locked before delivery deadline if unmarked, error 6.
+  Refund after check window rejected error 13.
+- Auto release only after marked delivery check window, otherwise
   error 14, pays only committed seller.
 
 ## Repo layout
@@ -287,7 +294,7 @@ credits plain W address payments automatically.
 
 - Contract: cargo test, 17 of 17 pass. Random id, seller hidden,
   seller release and refund rejected, window bounds, early release,
-  refund before deadline, refund too late, auto release on silence,
+  refund locked until missed deadline, refund in check window, auto only after mark,
   muxed credit gate.
 - CLI: npm test, 8 of 8 pass.
 - Relayer: npm test, 18 of 18 pass.
