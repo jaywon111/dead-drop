@@ -22,7 +22,7 @@ import { normalizeInvoice, parseMuxedTransferEvent, type InvoiceView, type Muxed
 
 export const TESTNET_PASSPHRASE = Networks.TESTNET;
 export const DEFAULT_RPC_URL = "https://soroban-testnet.stellar.org";
-export const DEFAULT_ESCROW_ID = "CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH";
+export const DEFAULT_ESCROW_ID = "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF";
 
 /** Parse "XLM" or "CODE:ISSUER" and derive the SAC contract id. */
 export function sacIdForAsset(spec: string): { sacId: string; label: string } {

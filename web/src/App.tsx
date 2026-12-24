@@ -29,6 +29,8 @@ import {
   fundWithFriendbot,
   latestLedger,
   markDelivered,
+  attachFileHash,
+  confirmDownload,
   loadOrCreateDemoWallet,
   payInvoice,
   proofByTxHash,
@@ -252,6 +254,37 @@ function MarkDeliveredBox({ proofText, setProofText, onMark, busy, status, deliv
   );
 }
 
+/* Digital delivery: file encrypted in seller browser with a key
+   derived from release code. Encrypted .ddrop package travels off
+   chain. Plaintext hash is committed on chain before payment.
+   Buyer confirms download on chain (refund closes), then this page
+   decrypts. Physical/service invoices skip all of this. */
+interface DdropPackage { v: 1; name: string; type: string; hash: string; iv: string; data: string }
+const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf as ArrayBuffer)));
+const unb64 = (t: string) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+async function fileKey(code: string, invoiceId: string) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: new TextEncoder().encode(`dead-drop-file:${invoiceId}`), iterations: 120000, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptFile(file: File, code: string, invoiceId: string): Promise<DdropPackage> {
+  const plain = await file.arrayBuffer();
+  const hashBuf = await crypto.subtle.digest('SHA-256', plain);
+  const hash = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await fileKey(code, invoiceId), plain);
+  return { v: 1, name: file.name, type: file.type || 'application/octet-stream', hash, iv: b64(iv), data: b64(data) };
+}
+async function decryptPackage(pkg: DdropPackage, code: string, invoiceId: string): Promise<Blob> {
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: unb64(pkg.iv) }, await fileKey(code, invoiceId), unb64(pkg.data));
+  const hashBuf = await crypto.subtle.digest('SHA-256', plain);
+  const hash = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (hash !== pkg.hash) throw new Error('Decrypted file hash does not match. Wrong code or damaged package.');
+  return new Blob([plain], { type: pkg.type });
+}
+
 /* ------------------------------------------------------------------ app */
 
 export default function App() {
@@ -282,6 +315,12 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
+  const [digitalFile, setDigitalFile] = useState<File | null>(null);
+  const [ddropUrl, setDdropUrl] = useState<string | null>(null);
+  const [ddropName, setDdropName] = useState('');
+  const [dlPkg, setDlPkg] = useState<DdropPackage | null>(null);
+  const [dlBusy, setDlBusy] = useState(false);
+  const [dlMsg, setDlMsg] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
 
   /* pay */
@@ -546,6 +585,16 @@ export default function App() {
         createTx = res.hash;
         vaultId = res.contractId;
       }
+      let pkg: DdropPackage | null = null;
+      if (digitalFile) {
+        if (digitalFile.size > 5 * 1024 * 1024) throw new Error('Digital file must be 5 MB or smaller for this demo.');
+        pkg = await encryptFile(digitalFile, cPass, invoiceId.toString());
+        const signer2 = await getSigner();
+        await attachFileHash({ signer: signer2, invoiceId, releaseCode: cPass, fileHashHex: pkg.hash, asset: cAsset, vaultId });
+        const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });
+        setDdropUrl(URL.createObjectURL(blob));
+        setDdropName(`${digitalFile.name}.ddrop`);
+      } else { setDdropUrl(null); }
       const w = deriveW(vaultId, invoiceId);
       const now = Date.now();
       const inv: Invoice = {
@@ -766,6 +815,26 @@ export default function App() {
     }
   };
 
+  const onDownloadFile = async () => {
+    setDlMsg(null); setDlBusy(true);
+    try {
+      if (!dlPkg) throw new Error('Pick the .ddrop package the seller sent first.');
+      if (!clPass) throw new Error('Open the release link from the seller first. It carries the unlock code.');
+      if (chainInv?.fileHash && chainInv.fileHash !== dlPkg.hash) throw new Error('That package does not match the file hash committed on this invoice.');
+      const signer = await getSigner();
+      if (!chainInv?.downloadedAt) {
+        await confirmDownload({ signer, invoiceId: BigInt(clId), fileHashHex: dlPkg.hash, asset: clAsset, vaultId: clVault || undefined });
+        setDlMsg('Download confirmed on chain. Refund is now closed. Unlocking file.');
+      }
+      const blob = await decryptPackage(dlPkg, clPass, clId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = dlPkg.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setDlMsg('File unlocked and downloaded. Release payment to seller when ready, or silence after check window pays them.');
+      refreshChain();
+    } catch (e) { setDlMsg(describeError(e)); } finally { setDlBusy(false); }
+  };
+
   const loadInvoice = (inv: Invoice) => {
     /* Tapping your invoice opens your seller view: code reveal and
        Mark delivered live here, no Release tab needed. */
@@ -887,6 +956,19 @@ export default function App() {
               </div>
 
               <div className="field">
+                <label htmlFor="c-file">Digital delivery file (optional, max 5 MB)</label>
+                <input id="c-file" type="file" onChange={(e) => setDigitalFile(e.target.files?.[0] ?? null)} />
+                <p className="hint">
+                  Selling a file? Pick it here. It is encrypted in your browser,
+                  its fingerprint is committed on chain before buyer pays, and
+                  you send buyer the encrypted .ddrop package with your message.
+                  Buyer confirms download on chain, refund closes, then file
+                  unlocks. Physical or service? Leave empty, mark delivered timeline applies.
+                </p>
+                {digitalFile && <p className="hint">Selected: {digitalFile.name}</p>}
+              </div>
+
+              <div className="field">
                 <label htmlFor="c-pass">Release code (in the release link)</label>
                 <input id="c-pass" className="mono" type={showPass ? 'text' : 'password'}
                   value={cPass} onChange={(e) => setCPass(e.target.value)}
@@ -967,6 +1049,12 @@ export default function App() {
                       <div className="btn-row" style={{ marginTop: 12 }}>
                         <CopyBtn text={oneMessage} label="Copy one message" />
                       </div>
+                      {ddropUrl && (
+                        <div style={{ marginTop: 12 }}>
+                          <a className="btn" href={ddropUrl} download={ddropName}>Download encrypted file package</a>
+                          <p className="hint">Send this .ddrop file to the buyer with the one message. It only unlocks after they pay and confirm download on chain. Confirming closes their refund.</p>
+                        </div>
+                      )}
                       <div className="qr-wrap" style={{ marginTop: 14 }}>
                         {qr && <img src={qr} alt="QR code for the payment link" />}
                         <div className="qr-side">QR opens the payment link. The message above has both links, payment first, release second.</div>
@@ -1203,6 +1291,29 @@ export default function App() {
                 </div>
               </details>
 
+              {(chainInv?.fileHash || dlPkg) && (
+                <div className="mark-box">
+                  <h4>Digital delivery</h4>
+                  <p>
+                    Pick the encrypted .ddrop package seller sent. Confirming
+                    download records it on chain and closes refund, then the
+                    file unlocks here. Only confirm when you are ready to
+                    receive it. {chainInv?.downloadedAt ? 'Download already confirmed, refund closed.' : ''}
+                  </p>
+                  <input type="file" accept=".ddrop,application/json" aria-label="Encrypted file package"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0]; if (!f) return;
+                      try { setDlPkg(JSON.parse(await f.text()) as DdropPackage); setDlMsg(null); }
+                      catch { setDlMsg('That is not a valid .ddrop package.'); }
+                    }} />
+                  {dlPkg && <p className="hint">Package: {dlPkg.name}</p>}
+                  <button type="button" className="btn btn-primary" style={{ width: 'auto', marginTop: 12 }}
+                    onClick={onDownloadFile} disabled={dlBusy || !dlPkg || chainInv?.status !== 'Funded'}>
+                    {dlBusy ? <><span className="spin" /> Unlocking</> : chainInv?.downloadedAt ? 'Download file again' : 'Confirm download and unlock file'}
+                  </button>
+                  {dlMsg && <div className="notice" role="status">{dlMsg}</div>}
+                </div>
+              )}
               <BearerWarning context="claim" />
               {signerPicker}
 
@@ -1227,7 +1338,7 @@ export default function App() {
                   </p>
                   <button type="button" className="btn" onClick={() => onClaim('refund')}
                     disabled={claimBusy !== null || chainInv?.status !== 'Funded'
-                      || (chainInv?.deliveredAt
+                      || Boolean(chainInv?.downloadedAt) || (chainInv?.deliveredAt
                         ? Boolean(chainInv.releaseAfter && Number(chainInv.releaseAfter) * 1000 <= Date.now())
                         : Boolean(chainInv?.deliveryDeadline && Number(chainInv.deliveryDeadline) * 1000 > Date.now()))}>
                     {claimBusy === 'refund' ? <><span className="spin" /> Refunding</> : 'Refund me'}

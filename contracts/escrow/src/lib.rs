@@ -140,6 +140,10 @@ pub enum Error {
     AutoReleaseTooEarly = 14,
     /// Delivery already marked, or marking after deadline.
     AlreadyDelivered = 15,
+    /// Refund after buyer confirmed digital download. Closed.
+    AlreadyDownloaded = 16,
+    /// File hash does not match committed digital delivery hash.
+    InvalidFileHash = 17,
 }
 
 #[contracttype]
@@ -185,6 +189,11 @@ pub struct Invoice {
     /// SHA256 of delivery proof text (tracking, file hash, link).
     /// Proof itself stays off chain, hash timestamps the claim.
     pub delivery_proof: Option<BytesN<32>>,
+    /// SHA256 of plaintext digital file, committed at creation.
+    /// None for physical/service invoices.
+    pub file_hash: Option<BytesN<32>>,
+    /// When buyer confirmed download on chain. Refund closes then.
+    pub downloaded_at: Option<u64>,
     /// Ledger timestamp at creation, for off-chain display/auditing.
     pub created_at: u64,
 }
@@ -318,6 +327,8 @@ impl Escrow {
             status: Status::Open,
             delivered_at: None,
             delivery_proof: None,
+            file_hash: None,
+            downloaded_at: None,
             created_at: now,
         };
         Self::save_invoice(&env, invoice_id, &invoice);
@@ -329,6 +340,45 @@ impl Escrow {
         .publish(&env);
 
         Ok(invoice_id)
+    }
+
+    /// Attach digital file hash before funding. Seller proves side
+    /// with release code. Buyer sees hash committed before paying,
+    /// encrypted file itself travels off chain (seller sends .ddrop).
+    pub fn attach_file_hash(env: Env, invoice_id: u64, preimage: Bytes, file_hash: BytesN<32>) -> Result<(), Error> {
+        let mut invoice = Self::load_invoice(&env, invoice_id)?;
+        if invoice.status != Status::Open { return Err(Error::InvalidStatus); }
+        if preimage.is_empty() || preimage.len() > MAX_PREIMAGE_LEN { return Err(Error::InvalidPreimage); }
+        if env.crypto().sha256(&preimage).to_array() != invoice.commitment.to_array() { return Err(Error::InvalidPreimage); }
+        invoice.file_hash = Some(file_hash);
+        Self::save_invoice(&env, invoice_id, &invoice);
+        Ok(())
+    }
+
+    /// Buyer confirms digital download. Hash must match committed
+    /// file. Recording this closes refund: buyer cannot download,
+    /// then refund. Release and auto pay seller remain.
+    pub fn confirm_download(env: Env, buyer: Address, invoice_id: u64, file_hash: BytesN<32>) -> Result<(), Error> {
+        buyer.require_auth();
+        let mut invoice = Self::load_invoice(&env, invoice_id)?;
+        if invoice.status != Status::Funded { return Err(Error::InvalidStatus); }
+        if invoice.buyer.as_ref() != Some(&buyer) { return Err(Error::BuyerMismatch); }
+        match &invoice.file_hash {
+            Some(h) if h.to_array() == file_hash.to_array() => {}
+            _ => return Err(Error::InvalidFileHash),
+        }
+        if invoice.downloaded_at.is_some() { return Err(Error::AlreadyDownloaded); }
+        invoice.downloaded_at = Some(env.ledger().timestamp());
+        if invoice.delivered_at.is_none() {
+            // Download is delivery: start check window for auto pay,
+            // even though refund is already closed by download.
+            let check = core::cmp::min(MAX_CHECK_SECS, invoice.window_secs);
+            invoice.delivered_at = Some(env.ledger().timestamp());
+            invoice.release_after = Some(env.ledger().timestamp() + check);
+        }
+        Self::save_invoice(&env, invoice_id, &invoice);
+        InvoiceDelivered { invoice_id, check_deadline: invoice.release_after.unwrap_or(0) }.publish(&env);
+        Ok(())
     }
 
     /// Trust-minimized funding: pull `amount` from `buyer` into this
@@ -559,6 +609,9 @@ impl Escrow {
         }
         if invoice.buyer.as_ref() != Some(&buyer) {
             return Err(Error::BuyerMismatch);
+        }
+        if invoice.downloaded_at.is_some() {
+            return Err(Error::AlreadyDownloaded);
         }
         let now = env.ledger().timestamp();
         if invoice.delivered_at.is_some() {

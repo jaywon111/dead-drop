@@ -482,3 +482,31 @@ fn after_check_window_refund_closes_auto_pays_seller() {
     escrow.auto_release_invoice(&id, &fx.seller);
     assert_eq!(token.balance(&fx.seller), AMOUNT);
 }
+
+#[test]
+fn digital_download_closes_refund() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let token = token_client(&env, &fx);
+    let id = create(&env, &fx);
+    let fh = BytesN::from_array(&env, &env.crypto().sha256(&Bytes::from_slice(&env, b"logo-file")).to_array());
+    // wrong code cannot attach
+    assert_eq!(escrow.try_attach_file_hash(&id, &Bytes::from_slice(&env, b"wrong"), &fh), Err(Ok(Error::InvalidPreimage)));
+    escrow.attach_file_hash(&id, &preimage(&env), &fh);
+    escrow.fund_invoice(&fx.buyer, &id);
+    // attach after funding rejected
+    assert_eq!(escrow.try_attach_file_hash(&id, &preimage(&env), &fh), Err(Ok(Error::InvalidStatus)));
+    // wrong hash / wrong buyer rejected
+    let bad = BytesN::from_array(&env, &env.crypto().sha256(&Bytes::from_slice(&env, b"other")).to_array());
+    assert_eq!(escrow.try_confirm_download(&fx.buyer, &id, &bad), Err(Ok(Error::InvalidFileHash)));
+    assert_eq!(escrow.try_confirm_download(&fx.seller, &id, &fh), Err(Ok(Error::BuyerMismatch)));
+    escrow.confirm_download(&fx.buyer, &id, &fh);
+    assert!(escrow.get_invoice(&id).downloaded_at.is_some());
+    // refund closed even inside check window
+    assert_eq!(escrow.try_refund_invoice(&fx.buyer, &id), Err(Ok(Error::AlreadyDownloaded)));
+    // double confirm rejected, release still pays seller
+    assert_eq!(escrow.try_confirm_download(&fx.buyer, &id, &fh), Err(Ok(Error::AlreadyDownloaded)));
+    escrow.claim_invoice(&fx.buyer, &id, &preimage(&env), &fx.seller);
+    assert_eq!(token.balance(&fx.seller), AMOUNT);
+}

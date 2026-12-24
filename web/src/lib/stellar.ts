@@ -64,7 +64,7 @@ import {
 export { IS_DEMO_MODE, ESCROW_CONTRACT_ID, assetForEscrow, escrowForAsset };
 export type { AssetCode };
 
-const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice', autoRelease: 'auto_release_invoice', markDelivered: 'mark_delivered' } as const;
+const ESCROW_FNS = { create: 'create_invoice', claim: 'claim_invoice', refund: 'refund_invoice', fund: 'fund_invoice', autoRelease: 'auto_release_invoice', markDelivered: 'mark_delivered', attachFile: 'attach_file_hash', confirmDownload: 'confirm_download' } as const;
 
 export const server = new rpc.Server(RPC_URL);
 
@@ -527,6 +527,8 @@ export function describeError(e: unknown): string {
   if (/AutoReleaseTooEarly|Error\(Contract, #14\)/i.test(raw)) return 'Too early. Auto release opens after seller marks delivered and the buyer check window ends.';
   if (/InvalidSeller|Error\(Contract, #11\)/i.test(raw)) return 'That payout address does not match this invoice. Check the address in the delivery.';
   if (/InvoiceExists|Error\(Contract, #10\)/i.test(raw)) return 'Invoice number clash. Retry, a new random number will be used.';
+  if (/AlreadyDownloaded|Error\(Contract, #16\)/i.test(raw)) return 'Download already confirmed. Refund is closed, release pays the seller.';
+  if (/InvalidFileHash|Error\(Contract, #17\)/i.test(raw)) return 'That file does not match the hash committed on this invoice.';
   if (/RefundTooEarly|Error\(Contract, #6\)/i.test(raw)) return 'Refund is locked until the delivery deadline passes with no mark, or seller marks delivered and you dispute in the check window.';
   if (e instanceof Error) return e.message;
   try {
@@ -699,6 +701,8 @@ export interface OnChainInvoice {
   buyer: string | null;
   deliveredAt: bigint | null;
   hasProof: boolean;
+  fileHash: string | null;
+  downloadedAt: bigint | null;
 }
 
 export async function fetchInvoice(contractId: string, invoiceId: bigint): Promise<OnChainInvoice> {
@@ -719,6 +723,8 @@ export async function fetchInvoice(contractId: string, invoiceId: bigint): Promi
     buyer: typeof v.buyer === 'string' ? v.buyer : null,
     deliveredAt: optBig(v.delivered_at),
     hasProof: v.delivery_proof != null,
+    fileHash: v.file_hash instanceof Uint8Array ? [...v.file_hash].map((b) => b.toString(16).padStart(2, '0')).join('') : null,
+    downloadedAt: optBig(v.downloaded_at),
   };
 }
 
@@ -777,6 +783,32 @@ export async function markDelivered(opts: {
     nativeToScVal(opts.invoiceId, { type: 'u64' }),
     nativeToScVal(new TextEncoder().encode(opts.releaseCode), { type: 'bytes' }),
     proofVal,
+  ]);
+}
+
+export async function attachFileHash(opts: {
+  signer: Signer; invoiceId: bigint; releaseCode: string; fileHashHex: string;
+  asset?: AssetCode; vaultId?: string;
+}): Promise<InvokeResult> {
+  const contractId = opts.vaultId ?? requireEscrow('Attach file', opts.asset ?? 'XLM');
+  const bytes = Uint8Array.from(opts.fileHashHex.match(/../g)!.map((h) => parseInt(h, 16)));
+  return invoke(opts.signer, contractId, ESCROW_FNS.attachFile, [
+    nativeToScVal(opts.invoiceId, { type: 'u64' }),
+    nativeToScVal(new TextEncoder().encode(opts.releaseCode), { type: 'bytes' }),
+    xdr.ScVal.scvBytes(Buffer.from(bytes)),
+  ]);
+}
+
+export async function confirmDownload(opts: {
+  signer: Signer; invoiceId: bigint; fileHashHex: string;
+  asset?: AssetCode; vaultId?: string;
+}): Promise<InvokeResult> {
+  const contractId = opts.vaultId ?? requireEscrow('Confirm download', opts.asset ?? 'XLM');
+  const bytes = Uint8Array.from(opts.fileHashHex.match(/../g)!.map((h) => parseInt(h, 16)));
+  return invoke(opts.signer, contractId, ESCROW_FNS.confirmDownload, [
+    new Address(opts.signer.address).toScVal(),
+    nativeToScVal(opts.invoiceId, { type: 'u64' }),
+    xdr.ScVal.scvBytes(Buffer.from(bytes)),
   ]);
 }
 

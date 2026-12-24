@@ -16,8 +16,8 @@ export type AssetCode = 'XLM' | 'USDC';
  * inside every W... against the selected asset before paying.
  */
 export const DEPLOYED_TESTNET_CONTRACT_IDS: Record<AssetCode, string> = {
-  XLM: 'CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH',
-  USDC: 'CAHBOLZFRBIELKJCLBLKHPQBBKHUHQYPUMCKZK3W6TZTVY4ZMRIFNWWJ',
+  XLM: 'CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF',
+  USDC: 'CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU',
 };
 
 /** Back-compat alias: the XLM escrow. */
@@ -58,7 +58,7 @@ export function assetForEscrow(contractId: string): AssetCode | null {
 export const ESCROW_CONTRACT_ID = escrowForAsset('XLM') ?? DEPLOYED_TESTNET_CONTRACT_ID;
 
 export const ESCROW_WASM_HASH =
-  '47d6d96ed6bb82b2470f66a42ed7f0a78f369ec51164fb57e6672bf105db8979';
+  'dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295';
 
 export const RPC_URL =
   (env.VITE_RPC_URL ?? '').trim() || 'https://soroban-testnet.stellar.org';

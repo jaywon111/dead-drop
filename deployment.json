@@ -1,30 +1,30 @@
 {
   "network": "testnet",
-  "version": "v8 delivery deadline, refund locked until missed deadline or check window dispute",
-  "wasmHash": "47d6d96ed6bb82b2470f66a42ed7f0a78f369ec51164fb57e6672bf105db8979",
-  "wasmBytes": 17473,
+  "version": "v9 delivery deadline + encrypted digital download closes refund",
+  "wasmHash": "dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295",
+  "wasmBytes": 19831,
   "admin": "GACKK2CM7E6TH6O6WMOAATYNPNPG3NH62ZAEOX7BUKRZMGBH3C3AQFMY",
-  "uploadTx": "0e0b0011161958d0c301a519f2bd3490a9149edaa2004c610fcf924ede409ad6",
+  "uploadTx": "af78b2afba0d0e933a20acaee2cef4a5d2944371e93d290a28152de2898b8d41",
   "instances": {
     "XLM": {
-      "contractId": "CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH",
+      "contractId": "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deployTx": "c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8",
-      "ledger": 6422479,
+      "deployTx": "28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f",
+      "ledger": 6422534,
       "tokenLabel": "native XLM SAC"
     },
     "USDC": {
-      "contractId": "CAHBOLZFRBIELKJCLBLKHPQBBKHUHQYPUMCKZK3W6TZTVY4ZMRIFNWWJ",
+      "contractId": "CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-      "deployTx": "9c800482fca4a8b9954bf54814916ec181a66f89d229761f51e8d0f27b82c7e8",
-      "ledger": 6422480,
+      "deployTx": "11fd9f571dd9f33ca88072087f25ab196924634fb5c034f855225bc82c6dea24",
+      "ledger": 6422535,
       "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
     }
   },
-  "contractId": "CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH",
+  "contractId": "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF",
   "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTx": "c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8",
-  "ledger": 6422479,
+  "deployTx": "28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f",
+  "ledger": 6422534,
   "note": "v8: refund locked before delivery deadline if unmarked; refund opens on missed deadline or fake delivery in check window; auto pay only after marked check window.",
   "e2e": {
     "date": "2026-12-24",
@@ -127,5 +127,14 @@
     "autoNoMarkError": "Error(Contract, #14)",
     "markTx": "d8078f4f814151d468cce8632dd01e71dfce2d22f1cf2cd1ee7d68a7ac09274d",
     "refundInCheckTx": "81e145c2b97f38c1c34fd552518aaf6aa0f366b2b6df835677d272f1c3978058"
+  },
+  "e2eV9Digital": {
+    "invoice": "21092095316155993",
+    "attachTx": "46bcfdfd79196090f93e03ec7e46e1785e07b2ee489c61b08cbdbc5bb60e1c92",
+    "fundTx": "27a1ac81736b3bc929b1ad5e67dcb5d2e47914402ed72b035f70543449312224",
+    "instantRefundError": "#6",
+    "confirmDownloadTx": "4cad96f6a176c76d4d91bc1f1e804e070e9ae5580d7e90d349a6f32e625baf85",
+    "refundAfterDownloadError": "#16",
+    "releaseTx": "42448d7c0b6c5d6a7441784e9156251c33fe29baa276928349730f8ab4249d25"
   }
 }
