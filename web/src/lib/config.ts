@@ -71,6 +71,19 @@ export const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
 export const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
 /**
+ * WalletConnect (Reown) project id. Required for Varial MOBILE: inside
+ * the Varial app browser the extension API does not exist, the kit's
+ * Varial module reports unavailable on purpose, and connection goes
+ * over WalletConnect instead. Without this id there is no mobile
+ * connect path, so the app must say so plainly instead of sending
+ * people who are already inside Varial to an install page.
+ * Create one free at cloud.reown.com, set it in Vercel env.
+ */
+export const WALLETCONNECT_PROJECT_ID = (
+  env.VITE_WALLETCONNECT_PROJECT_ID ?? ''
+).trim();
+
+/**
  * Testnet USDC issuer (Circle testnet). Overridable because issuers rotate;
  * the SAC contract id is always derived from (code, issuer, passphrase) in
  * stellar.ts, never hardcoded. NOTE: if you override the issuer, the

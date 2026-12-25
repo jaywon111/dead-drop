@@ -56,6 +56,7 @@ import {
   NETWORK_PASSPHRASE,
   RPC_URL,
   USDC_ISSUER,
+  WALLETCONNECT_PROJECT_ID,
   assetForEscrow,
   escrowForAsset,
   type AssetCode,
@@ -303,27 +304,55 @@ function assertTestnet(networkPassphrase: string | undefined, wallet: string): v
   }
 }
 
+/**
+ * True inside the Varial (formerly Freighter) mobile app browser.
+ * The app injects window.stellar = { provider: 'varial'|'freighter',
+ * platform: 'mobile' } and a FreighterMobile/VarialMobile UA marker.
+ * That beacon has NO methods: the extension API does not exist in
+ * there, and the kit's VarialModule.isAvailable() returns false on
+ * purpose. Mobile connection is WalletConnect only. Without a
+ * WalletConnect module configured, the picker shows Varial as
+ * unavailable and tapping it opens the install page, even though
+ * the person is already inside the app. That was the bug.
+ */
+export function inVarialMobile(): boolean {
+  if (typeof window === 'undefined') return false;
+  const beacon = (window as unknown as {
+    stellar?: { provider?: string; platform?: string };
+  }).stellar;
+  if (
+    (beacon?.provider === 'varial' || beacon?.provider === 'freighter') &&
+    beacon?.platform === 'mobile'
+  ) {
+    return true;
+  }
+  return /FreighterMobile|VarialMobile/i.test(navigator.userAgent || '');
+}
+
 async function connectFreighter(): Promise<Signer | null> {
+  // Extension API never answers inside the mobile app browser; skip
+  // straight to the WalletConnect path instead of hanging/failing.
+  if (inVarialMobile()) return null;
   const connected = await freighterIsConnected().catch(() => null);
   if (!connected || connected.error || !connected.isConnected) return null;
   const access = await freighterRequestAccess();
   if (access.error) {
-    throw new Error(`Freighter access denied: ${access.error.message}`);
+    throw new Error(`Varial access denied: ${access.error.message}`);
   }
   const address = access.address;
-  if (!address) throw new Error('Freighter did not return an address.');
+  if (!address) throw new Error('Varial did not return an address.');
   const network = await freighterGetNetworkDetails().catch(() => null);
-  if (network && !network.error) assertTestnet(network.networkPassphrase, 'Freighter');
+  if (network && !network.error) assertTestnet(network.networkPassphrase, 'Varial');
   return {
     address,
-    label: 'Freighter',
+    label: 'Varial',
     sign: async (tx) => {
       const res = await freighterSignTransaction(tx.toXDR(), {
         networkPassphrase: NETWORK_PASSPHRASE,
         address,
       });
-      if (res.error) throw new Error(`Freighter signing failed: ${res.error.message}`);
-      if (!res.signedTxXdr) throw new Error('Freighter returned no signed transaction.');
+      if (res.error) throw new Error(`Varial signing failed: ${res.error.message}`);
+      if (!res.signedTxXdr) throw new Error('Varial returned no signed transaction.');
       return TransactionBuilder.fromXDR(res.signedTxXdr, NETWORK_PASSPHRASE);
     },
   };
@@ -337,8 +366,35 @@ async function connectWalletsKit(): Promise<Signer> {
   const kit = await import('@creit.tech/stellar-wallets-kit');
   const { defaultModules } = await import('@creit.tech/stellar-wallets-kit/modules/utils');
   if (!kitInitialized) {
+    // Inside Varial mobile, drop the Varial extension module: it is
+    // unavailable there by design and its tile leads to the install
+    // page. WalletConnect is the mobile path, and its module's
+    // isPlatformWrapper() auto-starts connection inside the app, so
+    // the person never sees a picker or an install prompt.
+    const modules = defaultModules({
+      filterBy: (m) => !inVarialMobile() || m.productId !== 'varial',
+    });
+    if (WALLETCONNECT_PROJECT_ID) {
+      const { WalletConnectModule, WalletConnectTargetChain } = await import(
+        '@creit.tech/stellar-wallets-kit/modules/wallet-connect'
+      );
+      modules.push(
+        new WalletConnectModule({
+          projectId: WALLETCONNECT_PROJECT_ID,
+          metadata: {
+            name: 'Dead-Drop',
+            description: 'Settlement privacy, one fresh address per invoice.',
+            url: window.location.origin,
+            icons: [`${window.location.origin}/favicon.svg`],
+          },
+          // Testnet only. Omitting this defaults to pubnet, which
+          // would pair the wallet on the wrong network.
+          allowedChains: [WalletConnectTargetChain.TESTNET],
+        }),
+      );
+    }
     kit.StellarWalletsKit.init({
-      modules: defaultModules(),
+      modules,
       network: kit.Networks.TESTNET,
     });
     kitInitialized = true;
@@ -366,12 +422,30 @@ async function connectWalletsKit(): Promise<Signer> {
 export async function connectExternalWallet(): Promise<Signer> {
   const freighter = await connectFreighter();
   if (freighter) return freighter;
+  // Inside Varial mobile with no WalletConnect project id there is
+  // no connect path at all. Say that plainly. Never open the picker,
+  // whose Varial tile sends people already in the app to install it.
+  if (inVarialMobile() && !WALLETCONNECT_PROJECT_ID) {
+    throw new Error(
+      'You are inside the Varial app, so do not install anything. ' +
+        'Mobile connect is not switched on for this site yet. ' +
+        'Use the practice wallet here, it works fully on testnet, ' +
+        'or open this site on a computer with the Varial extension set to Testnet.',
+    );
+  }
   try {
     return await connectWalletsKit();
   } catch (e) {
+    if (inVarialMobile()) {
+      throw new Error(
+        `Varial did not connect (${describeError(e)}). ` +
+          `Make sure Varial is set to Testnet, then tap Connect again. ` +
+          `The practice wallet also works fully here.`,
+      );
+    }
     throw new Error(
       `No external wallet connected (${describeError(e)}). ` +
-        `Install Freighter (set to Testnet), pick another wallet in the Kit, ` +
+        `Install Varial (set to Testnet), pick another wallet in the Kit, ` +
         `or use the Testnet Demo Wallet.`,
     );
   }
