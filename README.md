@@ -31,7 +31,7 @@ No environment variables and no secrets are needed for the demo.
 
 Optional parts, only if you want them:
 
-    cd contracts/escrow && cargo test          # contract tests, 17 pass
+    cd contracts/escrow && cargo test          # contract tests, 18 pass
     cd cli && npm install && npm test           # CLI tests, 8 pass
     cd relayer && npm install && npm test       # relayer tests, 18 pass
     cd web && npm run build                     # production web build
@@ -50,6 +50,10 @@ web/.env.example and relayer/.env.example, never commit real secrets):
 | DEAD_DROP_CONTRACT | relayer | deployed XLM vault below |
 | DEAD_DROP_ASSET | relayer | XLM |
 | DEAD_DROP_RPC_URL | relayer | https://soroban-testnet.stellar.org |
+
+## Evidence
+
+Original sources for the problem, with links, short quotes and stats: [EVIDENCE.md](EVIDENCE.md).
 
 ## Market fit
 
@@ -125,6 +129,8 @@ File never goes in vault. Vault only holds money.
    calls auto release for watchlisted invoices so silence pays even if
    nobody taps.
 
+Digital delivery: seller can attach a file up to 5MB. It is encrypted in the browser, its hash is committed on chain before payment, and buyer confirming download on chain closes refund before decrypt in the normal UI flow.
+
 That is all. No arbitrator. Refund only on missed delivery deadline
 or fake delivery in check window. Physical goods still need
 tracking and quality checks outside app.
@@ -179,12 +185,12 @@ refund on missed deadline still protects buyer.
 
 | | XLM vault | USDC vault |
 |---|---|---|
-| Escrow | CCQHIM6FBFDMDX53RZJ7AUZQZM6OXBFMEHUBCERXSDGQ5Y4CFQAB7PHH | CAHBOLZFRBIELKJCLBLKHPQBBKHUHQYPUMCKZK3W6TZTVY4ZMRIFNWWJ |
+| Escrow | CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF | CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU |
 | Token SAC | CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC | CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA |
-| Deploy tx | c1e04b9f7a30b5ec69d0475791c9ecf384a01453e38fcc935d057007464755a8 | 9c800482fca4a8b9954bf54814916ec181a66f89d229761f51e8d0f27b82c7e8 |
+| Deploy tx | 28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f | 11fd9f571dd9f33ca88072087f25ab196924634fb5c034f855225bc82c6dea24 |
 
-Wasm hash 47d6d96ed6bb82b2470f66a42ed7f0a78f369ec51164fb57e6672bf105db8979,
-17,473 bytes. Full record in deployment.json.
+Wasm hash dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295,
+19,831 bytes. Full record in deployment.json.
 
 Verified live E2E on v8 vaults, 2026-12-24: invoice 46677670683271661
 funded (tx 60e1deec474ee99df52dd8200e44c5de3f728e7353fa69abcc0e8a8d37bdbb75),
@@ -292,7 +298,7 @@ credits plain W address payments automatically.
 
 ## Tests
 
-- Contract: cargo test, 17 of 17 pass. Random id, seller hidden,
+- Contract: cargo test, 18 of 18 pass. Random id, seller hidden,
   seller release and refund rejected, window bounds, early release,
   refund locked until missed deadline, refund in check window, auto only after mark,
   muxed credit gate.
@@ -308,5 +314,6 @@ credits plain W address payments automatically.
 - Amount hiding would need shielded payments. Not claimed here.
 - Freighter extension round trip untested in this environment. Real APIs
   used and type checked.
+- Unlock code rides in the release link, so a determined buyer could extract it and decrypt a digital package outside the UI before confirming download. Normal UI flow closes refund first. True atomic fair exchange needs key escrow or ZK, not claimed.
 - Mainnet. Testnet only. Demo wallet keys in browser storage, never use
   with real funds.

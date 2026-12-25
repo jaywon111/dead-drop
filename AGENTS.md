@@ -11,7 +11,7 @@ No env vars or secrets needed. Defaults point at deployed Stellar
 testnet vaults in README.md and deployment.json. Demo wallet auto
 funds from Friendbot. Testnet only, never real funds.
 
-Tests: contracts/escrow cargo test (17), cli npm test (8),
+Tests: contracts/escrow cargo test (18), cli npm test (8),
 relayer npm test (18), web npm run build.
 
 Logic simple: delivery window starts at payment. Seller marks
