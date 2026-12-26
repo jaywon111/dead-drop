@@ -189,40 +189,6 @@ function KineticWord({ word, outline }: { word: string; outline?: boolean }) {
   );
 }
 
-function SignerPicker({
-  mode, setMode, external, onConnect, connecting,
-}: {
-  mode: SignerMode; setMode: (m: SignerMode) => void;
-  external: Signer | null; onConnect: () => void; connecting: boolean;
-}) {
-  return (
-    <div className="field">
-      <label>Pay / sign with</label>
-      <div className="seg" role="tablist" aria-label="Wallet">
-        <button type="button" className={mode === 'demo' ? 'active' : ''} onClick={() => setMode('demo')}>
-          Testnet demo wallet
-        </button>
-        <button type="button" className={mode === 'external' ? 'active' : ''} onClick={() => setMode('external')}>
-          {external ? external.label : 'My wallet'}
-        </button>
-      </div>
-      {mode === 'external' && !external && (
-        <button type="button" className="btn btn-block" onClick={onConnect} disabled={connecting}>
-          {connecting ? <><span className="spin" /> Connecting</> : 'Connect wallet'}
-        </button>
-      )}
-      {mode === 'external' && external && (
-        <p className="hint">Connected: <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{short(external.address, 12)}</span>. set it to the test network.</p>
-      )}
-      {mode === 'demo' && (
-        <p className="hint demo-warn">
-          <strong>Testnet demo.</strong> No real money.
-        </p>
-      )}
-    </div>
-  );
-}
-
 function MarkDeliveredBox({ proofText, setProofText, onMark, busy, status, deliveredAt }: {
   proofText: string; setProofText: (v: string) => void; onMark: () => void;
   busy: boolean; status?: string; deliveredAt?: number | bigint | null;
@@ -868,11 +834,6 @@ export default function App() {
     }
   };
 
-  const signerPicker = (
-    <SignerPicker mode={signerMode} setMode={setSignerMode} external={external}
-      onConnect={connectExternal} connecting={connecting} />
-  );
-
   /* -------------------------------------------------------------- render */
   return (
     <div className="shell">
@@ -937,6 +898,9 @@ export default function App() {
             <button type="button" className="btn" onClick={connectExternal} disabled={connecting}>
               {connecting ? <><span className="spin" /> Connecting…</> : external ? `Connected ${short(external.address, 8)}` : 'Connect my wallet'}
             </button>
+            {signerMode === 'demo' && (
+              <p className="wallet-address">Practice address {short(demoKp.publicKey(), 10)} <CopyBtn text={demoKp.publicKey()} /> <button type="button" className="wallet-reset" onClick={() => { setDemoKp(resetDemoWallet()); setBalances({ xlm: null, usdc: null }); setWalletMsg('New practice wallet made. Tap Use demo wallet to auto-fill it.'); }}>New practice wallet</button></p>
+            )}
           </div>
         </section>
         </div>
@@ -1043,7 +1007,6 @@ export default function App() {
               </details>
 
               <BearerWarning context="create" />
-              {signerPicker}
 
               <button type="button" className="btn btn-primary" onClick={onCreate} disabled={creating}>
                 {creating ? <><span className="spin" /> Creating</> : 'Create invoice →'}
@@ -1201,7 +1164,6 @@ export default function App() {
                 </div>
               )}
 
-              {signerPicker}
 
               
 
@@ -1359,7 +1321,6 @@ export default function App() {
                 </div>
               )}
               <BearerWarning context="claim" />
-              {signerPicker}
 
               <div className="how" aria-label="Release choices">
                 <div>
@@ -1433,54 +1394,6 @@ export default function App() {
         </main>
 
         <aside className="col-side">
-          {/* wallet */}
-          <section className="panel" data-reveal>
-            <div className="panel-head"><h3>Wallet</h3></div>
-            <p className="panel-sub">
-              Practice with free test money, or connect your own wallet.
-            </p>
-            <div className="bearer bearer-small" role="note">
-              <span className="bearer-mark" aria-hidden="true" />
-              <p><strong>Testnet demo.</strong> No real money.</p>
-            </div>
-            <div className="kv"><span className="k">Practice address</span>
-              <span className="v">{short(demoKp.publicKey(), 12)} <CopyBtn text={demoKp.publicKey()} /></span></div>
-            <div className="kv"><span className="k">XLM balance</span>
-              <span className="v">{balanceBusy ? '…' : balances.xlm === null ? 'empty' : balances.xlm}</span></div>
-            <div className="kv"><span className="k">USDC balance</span>
-              <span className="v">{balances.usdc === null ? '-' : balances.usdc}</span></div>
-            {external && (
-              <div className="kv"><span className="k">{external.label}</span>
-                <span className="v">{short(external.address, 12)}</span></div>
-            )}
-            <div className="btn-row" style={{ marginTop: 16 }}>
-              <button type="button" className="btn" disabled={fundBusy || (balances.xlm !== null && Number(balances.xlm) >= 100)}
-                onClick={async () => {
-                  setWalletMsg(null);
-                  try { await getFreeTestMoney(); } catch (e) { setWalletMsg(describeError(e)); }
-                }}>
-                {fundBusy ? <><span className="spin" /> Getting test money</>
-                  : balances.xlm !== null && Number(balances.xlm) >= 100 ? 'You have enough test money'
-                  : 'Get free test money'}
-              </button>
-              <button type="button" className="btn" disabled={balanceBusy}
-                onClick={() => refreshBalances(demoKp.publicKey())}>
-                Refresh
-              </button>
-            </div>
-            <div className="btn-row" style={{ marginTop: 12 }}>
-              <button type="button" className="btn btn-small" onClick={connectExternal} disabled={connecting}>
-                {connecting ? 'Connecting…' : external ? 'Reconnect wallet' : 'Connect my wallet'}
-              </button>
-              <button type="button" className="btn btn-small"
-                onClick={() => { setDemoKp(resetDemoWallet()); setWalletMsg('New practice wallet made. Get free test money to use it.'); }}>
-                New practice wallet
-              </button>
-            </div>
-            <p className="hint">Friendbot sends a fixed 10,000 fake test XLM. It is not real money or real supply. We only ask when your balance is low, so repeated taps do not keep adding 10,000.</p>
-            {walletMsg && <div className="notice warn" role="status">{walletMsg}</div>}
-          </section>
-
           {/* proof */}
           <section className="panel" data-reveal>
             <div className="panel-head"><h3>Payment receipt</h3></div>
