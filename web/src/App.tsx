@@ -288,6 +288,8 @@ export default function App() {
   const [dlBusy, setDlBusy] = useState(false);
   const [dlMsg, setDlMsg] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
+  const [showInvoices, setShowInvoices] = useState(false);
+  const [showReceiptCheck, setShowReceiptCheck] = useState(false);
 
   /* pay */
   const [pW, setPW] = useState('');
@@ -1011,6 +1013,11 @@ export default function App() {
               <button type="button" className="btn btn-primary" onClick={onCreate} disabled={creating}>
                 {creating ? <><span className="spin" /> Creating</> : 'Create invoice →'}
               </button>
+              {invoices.length > 0 && (
+                <button type="button" className="see-invoices" onClick={() => { setShowInvoices(true); requestAnimationFrame(() => document.getElementById('your-invoices')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>
+                  See your invoices ({invoices.length}) ↓
+                </button>
+              )}
               {createError && <div className="notice error" role="alert">{createError}</div>}
 
               {receipt && (
@@ -1374,33 +1381,17 @@ export default function App() {
             </section>
           )}
 
-          <div className="how" aria-label="How it works" data-reveal>
-            <div>
-              
-              <h4>I · Create</h4>
-              <p>Seller sets amount and window, sends buyer one message with payment and release links.</p>
-            </div>
-            <div>
-              
-              <h4>II · Pay</h4>
-              <p>Buyer pays the link. Money is held safely, tagged with the invoice number.</p>
-            </div>
-            <div>
-              
-              <h4>III · Release</h4>
-              <p>Seller marks delivered by deadline, buyer checks, releases or refunds if fake. Missed deadline, buyer refunds.</p>
-            </div>
-          </div>
         </main>
 
         <aside className="col-side">
           {/* proof */}
           <section className="panel" data-reveal>
-            <div className="panel-head"><h3>Payment receipt</h3></div>
+            <div className="panel-head"><h3>Payment receipt</h3><button type="button" className="collapse-toggle" aria-expanded={showReceiptCheck} onClick={() => setShowReceiptCheck((v) => !v)}>{showReceiptCheck ? 'Hide ↑' : 'Show ↓'}</button></div>
             <p className="panel-sub">
               Check whether an invoice was paid, using its number or the
               receipt code from payment. Recent payments only.
             </p>
+            {showReceiptCheck && (<>
             <div className="field-row">
               <div className="field">
                 <label htmlFor="pr-id">Invoice number</label>
@@ -1500,19 +1491,15 @@ export default function App() {
                 </div>
               </div>
             )}
+            </>)}
           </section>
 
           {/* saved */}
-          <section className="panel" data-reveal>
-            <div className="panel-head"><span className="num">S</span><h3>Your invoices</h3></div>
+          {invoices.length > 0 && (
+          <section className="panel" id="your-invoices" data-reveal>
+            <div className="panel-head"><h3>Your invoices</h3><button type="button" className="collapse-toggle" aria-expanded={showInvoices} onClick={() => setShowInvoices((v) => !v)}>{showInvoices ? 'Hide ↑' : 'Show ↓'}</button></div>
             <p className="panel-sub">Invoices you made in this browser. Tap one to open your seller view: reveal your release code and mark delivered there. Codes stay in this browser only, hidden until you reveal them.</p>
-            {invoices.length === 0 && (
-              <div className="empty">
-                <span className="micro-label">Nothing here yet</span>
-                Create an invoice and it will be kept here.
-              </div>
-            )}
-            {invoices.map((inv) => (
+            {showInvoices && invoices.map((inv) => (
               <button key={`${inv.id}-${inv.w}`} type="button" className="saved-item" onClick={() => loadInvoice(inv)}>
                 <span className="top">
                   <span>{inv.amount} {inv.asset}{inv.demo ? ' · practice' : ''}</span>
@@ -1524,6 +1511,7 @@ export default function App() {
               </button>
             ))}
           </section>
+          )}
         </aside>
       </div>
 

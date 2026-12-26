@@ -239,3 +239,8 @@ footer code{color:var(--ink);word-break:break-all}
 .wallet-address{font-family:var(--mono);font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .wallet-reset{background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;padding:4px 0;font-size:11px}
 .wallet-reset:hover{color:var(--ink)}
+
+.see-invoices{display:block;margin:12px auto 0;background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font-size:14px;padding:8px}
+.see-invoices:hover{color:var(--ink)}
+.collapse-toggle{margin-left:auto;background:none;border:1px solid var(--line);color:var(--muted);cursor:pointer;font-size:12px;padding:7px 10px}
+.collapse-toggle:hover{color:var(--ink);border-color:var(--muted)}
