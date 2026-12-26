@@ -1,31 +1,31 @@
 {
   "network": "testnet",
-  "version": "v9 delivery deadline + encrypted digital download closes refund",
-  "wasmHash": "dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295",
-  "wasmBytes": 19831,
+  "version": "v10 encrypted watcher registration + paginated auto-release scan",
+  "wasmHash": "69c58f047f89f7f1479b8c30acd5f82e2885f526227c780463507b5185d00c79",
+  "wasmBytes": 22138,
   "admin": "GACKK2CM7E6TH6O6WMOAATYNPNPG3NH62ZAEOX7BUKRZMGBH3C3AQFMY",
-  "uploadTx": "af78b2afba0d0e933a20acaee2cef4a5d2944371e93d290a28152de2898b8d41",
+  "uploadTx": "8e9194a15b3034dc48f53ba295f30b3aad6f0f20f8d65c9548cf21013f2d4888",
   "instances": {
     "XLM": {
-      "contractId": "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF",
+      "contractId": "CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO",
       "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-      "deployTx": "28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f",
-      "ledger": 6422534,
-      "tokenLabel": "native XLM SAC"
+      "tokenLabel": "native XLM SAC",
+      "deployTx": "ac497ccfc1f973dbcbecceda5e424814e64b672bff4d591ad6fd019b35958d87",
+      "ledger": 6454812
     },
     "USDC": {
-      "contractId": "CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU",
+      "contractId": "CAICYMWTISXIKEOGQHD6JUCACE7LZXGR57MC3XT2YGTCCMBYYF5TMDHQ",
       "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
-      "deployTx": "11fd9f571dd9f33ca88072087f25ab196924634fb5c034f855225bc82c6dea24",
-      "ledger": 6422535,
-      "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
+      "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)",
+      "deployTx": "1f6bc1139bd22ea9e5f1520f5e13f0b1f8c014af1c785bdd58b6739f65418ca0",
+      "ledger": 6454813
     }
   },
-  "contractId": "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF",
+  "contractId": "CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO",
   "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-  "deployTx": "28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f",
-  "ledger": 6422534,
-  "note": "v8: refund locked before delivery deadline if unmarked; refund opens on missed deadline or fake delivery in check window; auto pay only after marked check window.",
+  "deployTx": "ac497ccfc1f973dbcbecceda5e424814e64b672bff4d591ad6fd019b35958d87",
+  "ledger": 6454812,
+  "note": "v10: create_invoice stores watcher-encrypted seller payload and creation index; watcher scans/decrypts due rows and auto-releases. Plain seller never stored/emitted before payout.",
   "e2e": {
     "date": "2026-12-24",
     "seller": "GCCUA32ZQ3SUXQGMPM5XLNR3S66R6A2BRKBYMVELDNZC7DSEZ5A7FFLD",
@@ -136,5 +136,118 @@
     "confirmDownloadTx": "4cad96f6a176c76d4d91bc1f1e804e070e9ae5580d7e90d349a6f32e625baf85",
     "refundAfterDownloadError": "#16",
     "releaseTx": "42448d7c0b6c5d6a7441784e9156251c33fe29baa276928349730f8ab4249d25"
+  },
+  "previousV9": {
+    "version": "v9 delivery deadline + encrypted digital download closes refund",
+    "wasmHash": "dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295",
+    "wasmBytes": 19831,
+    "uploadTx": "af78b2afba0d0e933a20acaee2cef4a5d2944371e93d290a28152de2898b8d41",
+    "instances": {
+      "XLM": {
+        "contractId": "CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF",
+        "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "deployTx": "28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f",
+        "ledger": 6422534,
+        "tokenLabel": "native XLM SAC"
+      },
+      "USDC": {
+        "contractId": "CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU",
+        "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "deployTx": "11fd9f571dd9f33ca88072087f25ab196924634fb5c034f855225bc82c6dea24",
+        "ledger": 6422535,
+        "tokenLabel": "USDC SAC (issuer GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5)"
+      }
+    }
+  },
+  "watcher": {
+    "publicKey": "GDTHJBTM52QIO4IHF42HPNWWDWFZD2GQOOBIGC2MVZ5M2NPDK6HQ7URY",
+    "x25519PublicKeyHex": "e21fd486469e9754b38afa58c7b230e7d9e299e95b9c464cc95d5fe91486c501",
+    "payload": "v1 X25519 + AES-256-GCM, AAD vault+invoice, 117 bytes",
+    "scan": "watch_count/watch_page on XLM and USDC vaults every 10 minutes via GitHub Actions",
+    "secret": "existing DEAD_DROP_WATCHER_SECRET derives X25519 key; no new secret"
+  },
+  "e2eV10Watcher": {
+    "date": "2026-12-26T15:20:47.177Z",
+    "vault": "CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO",
+    "seller": "GDCGKBOLYJCA24NAXKMHXA743I6UFYGUQN5IEVRQKCHVUCWWAX4JHGUD",
+    "buyer": "GDVF6P3BF4AUZFVMMI5FOMDDRFMTVPZLWKIAZA3G4FYK3UWM23BNQRMG",
+    "other": "GD3TNOZ4O5RWMLDF3GS7EOCIDUMJ5ECPGUOUE2RDN7KLJ72CFA7DRKDC",
+    "cases": [
+      {
+        "name": "main",
+        "id": "404245958918424273",
+        "createTx": "c5253d8f3a23fd9747b85712e34c206e3d14cbcbfc78b52dfba82a15e39b4751",
+        "fundTx": "1bd6800120f44219c9c42f572d781d87bcde1bb8417969565b8bea1be23ba531",
+        "markTx": "6c314950d0b6dae885e29526bb8659aa5c7833f0cff57d8616fdce8644876219",
+        "releaseAfter": 1798298370,
+        "payloadContainsSeller": false,
+        "finalStatus": "Claimed"
+      },
+      {
+        "name": "wrong-seller",
+        "id": "2976070993845099507",
+        "createTx": "4629b185477e1581948e644e3c0a3a5bf060ccbd7fb2cc1f6c2ced2f2b07307e",
+        "fundTx": "f8c624f6c69bc59c9cb6f0596a67e54f57222b21fa8b3db6fc58bedeb10bf6b6",
+        "markTx": "bf7d74464bd8fde57c25c1d64eca5065ab042d68a2753e8554a06d5f02d4d4c2",
+        "releaseAfter": 1798298385,
+        "payloadContainsSeller": false,
+        "finalStatus": "Funded"
+      },
+      {
+        "name": "fake",
+        "id": "14339890242868556884",
+        "createTx": "5d73bf0e46d9a7839fafba1e2e0c2da1bd43608cc9e841d248b100bb8c48b711",
+        "fundTx": "b2c2f46cf2c6ad5e1400e3fe20b574b707f2bc616c13cdd9d210eb9e48a6110a",
+        "markTx": "ceda07ddb67e8f104f08714035a7abe9b63c39dededea2b38da10a05930c8563",
+        "releaseAfter": 1798298400,
+        "payloadContainsSeller": false,
+        "finalStatus": "Funded"
+      },
+      {
+        "name": "refunded",
+        "id": "13841643602621610120",
+        "createTx": "9afc919289cad31b4d8f2c1a2d19376f7407bf096d7f31fef3c6b5b46b2346e3",
+        "fundTx": "edfcb4ceac81143a967b42070b2820293b2fad6c181c07d5ddc9b30d77610165",
+        "markTx": "71cee75e7226b3dffe647b602f0c909e6aed3f3dc807371a3580705e0f3217f5",
+        "releaseAfter": 1798298415,
+        "payloadContainsSeller": false,
+        "refundTx": "180f545ba2b03f3d39529780a4f440124cf9db306ac0e1e50bdac25040069744",
+        "finalStatus": "Refunded"
+      },
+      {
+        "name": "claimed",
+        "id": "9093990008104313647",
+        "createTx": "df801885c94707e6782f1f97a900aea83f4294ff6b35557abdbdd16a1c2d4d61",
+        "fundTx": "4ea1fdb21d52e90dca87abe170855bf9b5cc3a2ed4f83012129d185f42a0fae5",
+        "markTx": "d9761957b6763b3da872339f719eedf5a9b7b01c3123e275beb31caa161462fb",
+        "releaseAfter": 1798298435,
+        "payloadContainsSeller": false,
+        "claimTx": "a1461ffa36a882e4685233dc611301960debb7ae8fcf898d355fc7d1bdb2bce8",
+        "finalStatus": "Claimed"
+      }
+    ],
+    "early": {
+      "label": "early-watcher",
+      "exit": 0,
+      "stdout": "{\"scanned\":5,\"due\":0,\"released\":0,\"skipped\":5,\"failures\":0}\n",
+      "stderr": ""
+    },
+    "due": {
+      "label": "due-watcher",
+      "exit": 1,
+      "stdout": "{\"vault\":\"CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO\",\"invoiceId\":\"404245958918424273\",\"autoReleased\":\"b7a5be895790c4991671e5ff6903369452d9c3683e02fd652780feee42939572\"}\n{\"scanned\":5,\"due\":3,\"released\":1,\"skipped\":2,\"failures\":2}\n",
+      "stderr": "{\"vault\":\"CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO\",\"invoiceId\":\"2976070993845099507\",\"error\":\"Error: HostError: Error(Contract, #11)\"}\n{\"vault\":\"CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO\",\"invoiceId\":\"14339890242868556884\",\"error\":\"Error: Unsupported state or unable to authenticate data\"}\n"
+    },
+    "sellerBalanceBefore": "10000.2657688",
+    "sellerBalanceAfter": "10001.2657688",
+    "rerunAfterRelease": {
+      "scanned": 5,
+      "due": 2,
+      "released": 0,
+      "skipped": 3,
+      "invalid": 2,
+      "failures": 0,
+      "exit": 0
+    }
   }
 }

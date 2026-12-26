@@ -4,7 +4,8 @@
  *
  * Testnet only by default. No mainnet defaults anywhere in this file.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { x25519 } from "@noble/curves/ed25519.js";
 import {
   Account,
   Address,
@@ -285,6 +286,27 @@ export function randomInvoiceId(): bigint {
 export function sellerCommitment(seller: string): Buffer {
   return createHash("sha256").update("dead-drop-seller-v1:" + seller).digest();
 }
+export const WATCHER_X25519_PUBLIC_KEY_HEX =
+  "e21fd486469e9754b38afa58c7b230e7d9e299e95b9c464cc95d5fe91486c501";
+export function encryptWatcherSeller(seller: string, vault: string, invoiceId: bigint): Buffer {
+  const clean = seller.trim().toUpperCase();
+  if (!/^G[A-Z2-7]{55}$/.test(clean)) throw new Error("seller must be a G... address");
+  const ephemeralPrivate = randomBytes(32);
+  const ephemeralPublic = Buffer.from(x25519.getPublicKey(ephemeralPrivate));
+  const watcherPublic = Buffer.from(WATCHER_X25519_PUBLIC_KEY_HEX, "hex");
+  const shared = x25519.getSharedSecret(ephemeralPrivate, watcherPublic);
+  const key = createHash("sha256")
+    .update("dead-drop-watcher-aes-v1:")
+    .update(shared)
+    .update(ephemeralPublic)
+    .update(watcherPublic)
+    .digest();
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(`dead-drop-watcher-v1:${vault}:${invoiceId.toString()}`));
+  const ciphertext = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
+  return Buffer.concat([Buffer.from([1]), ephemeralPublic, nonce, ciphertext, cipher.getAuthTag()]);
+}
 export async function createInvoice(args: {
   contractId: string;
   secret: string;
@@ -300,15 +322,17 @@ export async function createInvoice(args: {
     throw new Error(`commitment must be 32 bytes (64 hex chars), got ${commitment.length} bytes`);
   }
   if (args.amountStroops <= 0n) throw new Error("amount must be greater than zero");
+  const invoiceId = args.invoiceId ?? randomInvoiceId();
   return invokeContract({
     contractId: args.contractId,
     method: "create_invoice",
     params: [
-      nativeToScVal(args.invoiceId ?? randomInvoiceId(), { type: "u64" }),
+      nativeToScVal(invoiceId, { type: "u64" }),
       nativeToScVal(sellerCommitment(args.seller), { type: "bytes" }),
       nativeToScVal(args.amountStroops, { type: "i128" }),
       nativeToScVal(commitment, { type: "bytes" }), // BytesN<32>
       nativeToScVal(args.windowSecs, { type: "u64" }),
+      nativeToScVal(encryptWatcherSeller(args.seller, args.contractId, invoiceId), { type: "bytes" }),
     ],
     secret: args.secret,
     ...(args.opts ? { opts: args.opts } : {}),

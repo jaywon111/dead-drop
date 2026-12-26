@@ -91,7 +91,7 @@ https://developers.stellar.org/docs/build/guides/transactions/pooled-accounts-mu
 > "A muxed contract address starts with W and combines a C contract address with a 64-bit integer ID."
 
 Dead-Drop is one vault issuing unlimited W addresses, one per invoice, random
-invoice numbers, seller payout stored only as a hash until payout. No new contract
+invoice numbers, seller payout stored as a hash plus watcher-encrypted payload until payout. No new contract
 per deal, no reusable seller address.
 
 ## Honest limits
@@ -100,3 +100,13 @@ Amount, timing, vault, buyer at payment and seller at payout are public.
 Testnet only. Freighter round trip untested in our environment.
 Unlock code rides in release link, determined buyer could decrypt digital package
 outside UI before confirming. Normal flow closes refund first.
+
+
+## Watcher proof, v10
+
+Create registers an encrypted seller payload automatically. Public chain
+data has ciphertext only; GitHub Actions scans both vaults every 10
+minutes and auto-releases after marked-delivery check window silence.
+Watcher operator can decrypt seller-invoice links, but cannot divert or
+release early because escrow checks seller commitment and timing.
+Live adversarial proof is recorded in deployment.json under e2eV10Watcher.

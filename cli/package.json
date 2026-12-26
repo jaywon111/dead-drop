@@ -3,6 +3,7 @@
     "dead-drop": "./dist/index.js"
   },
   "dependencies": {
+    "@noble/curves": "^1.9.8",
     "@stellar/stellar-sdk": "^17.4.0"
   },
   "description": "Dead-Drop CLI: SEP-23 muxed contract (W...) addresses, SAC payments, and escrow calls on Stellar testnet",

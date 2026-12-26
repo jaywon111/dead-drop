@@ -259,3 +259,42 @@ test("state: roundtrip, and foreign-instance state is ignored", () => {
   assert.deepEqual(fresh.processed, []);
   assert.equal(loadState(join(dir, "missing.json"), ESCROW, SAC).lastScannedLedger, 0);
 });
+
+/* ---------------------------------------------------------- watcher crypto */
+
+import {
+  decryptWatcherSeller,
+  encryptWatcherSeller,
+  watcherPublicKeyFromStellarSecret,
+} from "../dist/watcherCrypto.js";
+
+test("watcher payload: roundtrip, no plaintext, bound to vault and invoice", () => {
+  const watcher = Keypair.random();
+  const seller = Keypair.random().publicKey();
+  const payload = encryptWatcherSeller({
+    seller,
+    vault: ESCROW,
+    invoiceId: 42n,
+    watcherPublicKeyHex: watcherPublicKeyFromStellarSecret(watcher.secret()),
+  });
+  assert.equal(payload.length, 117);
+  assert.equal(payload.includes(Buffer.from(seller)), false);
+  assert.equal(
+    decryptWatcherSeller({ payload, vault: ESCROW, invoiceId: 42n, stellarSecret: watcher.secret() }),
+    seller,
+  );
+  assert.throws(() =>
+    decryptWatcherSeller({ payload, vault: ESCROW, invoiceId: 43n, stellarSecret: watcher.secret() }),
+  );
+  assert.throws(() =>
+    decryptWatcherSeller({ payload, vault: SAC, invoiceId: 42n, stellarSecret: watcher.secret() }),
+  );
+  assert.throws(() =>
+    decryptWatcherSeller({ payload, vault: ESCROW, invoiceId: 42n, stellarSecret: Keypair.random().secret() }),
+  );
+  const fake = Buffer.from(payload);
+  fake[60] ^= 1;
+  assert.throws(() =>
+    decryptWatcherSeller({ payload: fake, vault: ESCROW, invoiceId: 42n, stellarSecret: watcher.secret() }),
+  );
+});

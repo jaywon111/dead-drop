@@ -117,3 +117,19 @@ Invoice 3 on the XLM escrow
 ```bash
 npm test   # 19 unit tests: event parsing, decision matrix, idempotency, state
 ```
+
+## Auto-release watcher (v10)
+
+```bash
+DEAD_DROP_WATCHER_SECRET=... npm run watcher
+```
+
+The escrow stores a 117-byte X25519 + AES-256-GCM encrypted seller
+payload per invoice and a creation-order index. The watcher scans both
+vaults from `deployment.json` via `watch_count`/`watch_page`, decrypts
+only due Funded rows in memory, and calls `auto_release_invoice`.
+Seller addresses are never logged. The X25519 key is derived from the
+existing Stellar watcher secret, so GitHub Actions needs no second
+secret. Fake, copied, wrong-seller, early, claimed, and refunded rows
+cannot divert or double-pay: AES-GCM AAD binds payload to vault+invoice
+and the contract checks timing, status, and seller commitment.

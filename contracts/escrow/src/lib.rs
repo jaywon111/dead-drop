@@ -54,9 +54,12 @@
 
 //! # Privacy model (v3), honest version
 //!
-//! Hidden: the seller payout address is NOT stored and NOT emitted. Only
-//! `seller_commitment = SHA256("dead-drop-seller-v1:" + seller strkey)`
-//! is stored. The seller is revealed only at claim, when the caller
+//! Hidden: the seller payout address is NOT stored in plaintext and NOT
+//! emitted. Only `seller_commitment = SHA256("dead-drop-seller-v1:" +
+//! seller strkey)` and a watcher-encrypted seller payload are stored.
+//! The public cannot link seller to invoice from that ciphertext; the
+//! watcher decrypts it only to call permissionless auto release. The
+//! seller is revealed on chain only at claim, when the caller
 //! presents the payout address and the contract checks the hash before
 //! paying it. Invoice ids are caller-supplied random u64 values, not a
 //! sequence, so invoice count and order do not leak. Creation needs no
@@ -74,7 +77,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Bytes,
-    BytesN, Env,
+    BytesN, Env, Vec,
 };
 
 #[cfg(test)]
@@ -144,6 +147,8 @@ pub enum Error {
     AlreadyDownloaded = 16,
     /// File hash does not match committed digital delivery hash.
     InvalidFileHash = 17,
+    /// Watcher payload is not the fixed v1 encrypted-seller format.
+    InvalidWatcherPayload = 18,
 }
 
 #[contracttype]
@@ -196,6 +201,23 @@ pub struct Invoice {
     pub downloaded_at: Option<u64>,
     /// Ledger timestamp at creation, for off-chain display/auditing.
     pub created_at: u64,
+    /// Fixed-size v1 ciphertext: version || ephemeral X25519 public key ||
+    /// AES-GCM nonce || encrypted seller strkey || tag. Only the watcher
+    /// can decrypt it; it never authorizes a different payout because
+    /// auto release still checks seller_commitment.
+    pub watcher_payload: Bytes,
+}
+
+/// One row returned to the auto-release watcher. Contains no plaintext
+/// seller address.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WatchEntry {
+    pub invoice_id: u64,
+    pub status: Status,
+    pub delivered_at: Option<u64>,
+    pub release_after: Option<u64>,
+    pub watcher_payload: Bytes,
 }
 
 /// Storage keys. Note `Invoice(u64)`: invoices are keyed by the plain
@@ -209,6 +231,10 @@ pub enum DataKey {
     Admin,
     /// One invoice record (persistent storage).
     Invoice(u64),
+    /// Number of invoices ever created in this vault (instance).
+    WatchCount,
+    /// Creation-order index -> random invoice id (persistent).
+    WatchIndex(u64),
 }
 
 #[contractevent]
@@ -293,6 +319,7 @@ impl Escrow {
         amount: i128,
         commitment: BytesN<32>,
         window_secs: u64,
+        watcher_payload: Bytes,
     ) -> Result<u64, Error> {
         if invoice_id == 0 {
             return Err(Error::InvalidId);
@@ -310,6 +337,13 @@ impl Escrow {
             .has(&DataKey::Invoice(invoice_id))
         {
             return Err(Error::InvoiceExists);
+        }
+        // v1 payload is exactly 117 bytes and starts with version 1.
+        // Rejecting other sizes stops storage spam / malformed rows;
+        // authenticity is checked by AES-GCM in the watcher and by
+        // seller_commitment before any payout.
+        if watcher_payload.len() != 117 || watcher_payload.get(0) != Some(1) {
+            return Err(Error::InvalidWatcherPayload);
         }
         env.storage()
             .instance()
@@ -330,8 +364,23 @@ impl Escrow {
             file_hash: None,
             downloaded_at: None,
             created_at: now,
+            watcher_payload,
         };
         Self::save_invoice(&env, invoice_id, &invoice);
+        let watch_count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::WatchCount)
+            .unwrap_or(0);
+        env.storage()
+            .persistent()
+            .set(&DataKey::WatchIndex(watch_count), &invoice_id);
+        env.storage()
+            .persistent()
+            .extend_ttl(&DataKey::WatchIndex(watch_count), TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .instance()
+            .set(&DataKey::WatchCount, &(watch_count + 1));
 
         InvoiceCreated {
             invoice_id,
@@ -648,6 +697,46 @@ impl Escrow {
             .persistent()
             .get(&DataKey::Invoice(invoice_id))
             .ok_or(Error::InvoiceNotFound)
+    }
+
+    /// Number of invoices the watcher may need to scan in this vault.
+    pub fn watch_count(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::WatchCount)
+            .unwrap_or(0)
+    }
+
+    /// Paginated watcher scan in creation order. Limit is capped at 50
+    /// so one simulation stays bounded. Rows contain ciphertext only.
+    pub fn watch_page(env: Env, start: u64, limit: u64) -> Vec<WatchEntry> {
+        let count = Self::watch_count(env.clone());
+        let end = core::cmp::min(count, start.saturating_add(core::cmp::min(limit, 50)));
+        let mut out = Vec::new(&env);
+        let mut i = start;
+        while i < end {
+            if let Some(invoice_id) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, u64>(&DataKey::WatchIndex(i))
+            {
+                if let Some(invoice) = env
+                    .storage()
+                    .persistent()
+                    .get::<DataKey, Invoice>(&DataKey::Invoice(invoice_id))
+                {
+                    out.push_back(WatchEntry {
+                        invoice_id,
+                        status: invoice.status,
+                        delivered_at: invoice.delivered_at,
+                        release_after: invoice.release_after,
+                        watcher_payload: invoice.watcher_payload,
+                    });
+                }
+            }
+            i += 1;
+        }
+        out
     }
 
     /// The SAC token this escrow instance is denominated in.

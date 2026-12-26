@@ -11,12 +11,12 @@ No env vars or secrets needed. Defaults point at deployed Stellar
 testnet vaults in README.md and deployment.json. Demo wallet auto
 funds from Friendbot. Testnet only, never real funds.
 
-Tests: contracts/escrow cargo test (18), cli npm test (8),
-relayer npm test (18), web npm run build.
+Tests: contracts/escrow cargo test (19), cli npm test (8),
+relayer npm test (19), web npm run build.
 
 Logic simple: delivery window starts at payment. Seller marks
 delivered inside it, buyer check window then release or refund if
-fake, silence auto pays. Refund locked before delivery deadline if
+fake, silence auto pays via encrypted watcher registration (v10). Refund locked before delivery deadline if
 unmarked, opens if seller misses it. No arbitrator. One message.
 Honest limits are in README.md under Honest limits and future.
 USDC full flow live v7, mark delivered check window live.

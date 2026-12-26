@@ -16,7 +16,8 @@
  *
  * Deployed escrow interface v6 simple (one contract instance per asset):
  *   create_invoice(random_id: u64, seller_commitment: BytesN<32>,
- *                  amount: i128, commitment: BytesN<32>, window_secs: u64)
+ *                  amount: i128, commitment: BytesN<32>, window_secs: u64,
+ *                  watcher_payload: Bytes)
  *   fund_invoice(buyer: Address, invoice_id: u64)
  *   claim_invoice(buyer: Address, invoice_id: u64, preimage: Bytes, seller: Address)
  *   refund_invoice(buyer, invoice_id) before deadline
@@ -25,6 +26,7 @@
  * strkey) and revealed at claim. Invoice ids are crypto random.
  * Amount, timing, vault and buyer payment stay public. See README.
  */
+import { x25519 } from '@noble/curves/ed25519.js';
 import {
   Account,
   Address,
@@ -56,6 +58,7 @@ import {
   NETWORK_PASSPHRASE,
   RPC_URL,
   USDC_ISSUER,
+  WATCHER_X25519_PUBLIC_KEY_HEX,
   WALLETCONNECT_PROJECT_ID,
   assetForEscrow,
   escrowForAsset,
@@ -696,6 +699,55 @@ export async function sellerCommitmentBytes(seller: string): Promise<Uint8Array>
   return bytes;
 }
 
+const hexBytes = (hex: string) =>
+  Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16)));
+
+/**
+ * Encrypt seller payout address for the auto-release watcher only.
+ * Payload v1 is 117 bytes and is bound by AES-GCM AAD to vault+invoice.
+ * Public chain data contains ciphertext, never the seller address.
+ */
+export async function encryptWatcherSeller(
+  seller: string,
+  vault: string,
+  invoiceId: bigint,
+): Promise<Uint8Array> {
+  const cleanSeller = seller.trim().toUpperCase();
+  if (!/^G[A-Z2-7]{55}$/.test(cleanSeller)) throw new Error('Seller payout address is invalid.');
+  const ephemeralPrivate = crypto.getRandomValues(new Uint8Array(32));
+  const ephemeralPublic = x25519.getPublicKey(ephemeralPrivate);
+  const watcherPublic = hexBytes(WATCHER_X25519_PUBLIC_KEY_HEX);
+  const shared = x25519.getSharedSecret(ephemeralPrivate, watcherPublic);
+  const keyMaterial = new Uint8Array([
+    ...new TextEncoder().encode('dead-drop-watcher-aes-v1:'),
+    ...shared,
+    ...ephemeralPublic,
+    ...watcherPublic,
+  ]);
+  const keyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', keyMaterial));
+  const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv: nonce,
+        additionalData: new TextEncoder().encode(
+          `dead-drop-watcher-v1:${vault}:${invoiceId.toString()}`,
+        ),
+      },
+      key,
+      new TextEncoder().encode(cleanSeller),
+    ),
+  );
+  const payload = new Uint8Array(117);
+  payload[0] = 1;
+  payload.set(ephemeralPublic, 1);
+  payload.set(nonce, 33);
+  payload.set(encrypted, 45);
+  return payload;
+}
+
 export async function createInvoiceOnChain(opts: {
   signer: Signer;
   amount: string;
@@ -707,13 +759,16 @@ export async function createInvoiceOnChain(opts: {
 }): Promise<{ invoiceId: bigint; hash: string; contractId: string }> {
   const contractId = opts.vaultId ?? requireEscrow('On-chain invoice creation', opts.asset);
   const invoiceId = randomInvoiceId();
-  const sellerCommitment = await sellerCommitmentBytes(opts.sellerAddress ?? opts.signer.address);
+  const sellerAddress = opts.sellerAddress ?? opts.signer.address;
+  const sellerCommitment = await sellerCommitmentBytes(sellerAddress);
+  const watcherPayload = await encryptWatcherSeller(sellerAddress, contractId, invoiceId);
   const res = await invoke(opts.signer, contractId, ESCROW_FNS.create, [
     nativeToScVal(invoiceId, { type: 'u64' }),
     nativeToScVal(sellerCommitment, { type: 'bytes' }),
     nativeToScVal(toStroops(opts.amount), { type: 'i128' }),
     nativeToScVal(opts.commitment, { type: 'bytes' }),
     nativeToScVal(BigInt(opts.windowSecs), { type: 'u64' }),
+    nativeToScVal(watcherPayload, { type: 'bytes' }),
   ]);
   return { invoiceId, hash: res.hash, contractId };
 }

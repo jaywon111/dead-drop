@@ -3,6 +3,7 @@
     "dead-drop-relayer": "./dist/index.js"
   },
   "dependencies": {
+    "@noble/curves": "^1.9.8",
     "@stellar/stellar-sdk": "^17.4.0"
   },
   "description": "Dead-Drop autonomous muxed-payment relayer: watches SAC transfer events with to_muxed_id and credits matching Open invoices via admin_credit_muxed_payment (Stellar testnet)",

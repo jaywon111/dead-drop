@@ -124,10 +124,17 @@ File never goes in vault. Vault only holds money.
    good. Silence after check window auto pays seller.
 8. Seller misses delivery deadline with no mark: buyer refund opens
    and stays open, seller can no longer mark or auto release.
-   Delivering without marking is seller fault. A watcher
-   (relayer/src/watcher.ts, cron or GitHub Actions every 10 minutes)
-   calls auto release for watchlisted invoices so silence pays even if
-   nobody taps.
+   Delivering without marking is seller fault.
+
+Watcher registration is automatic at invoice creation, with no extra
+tap: the browser encrypts the seller payout address to the watcher
+(X25519 + AES-256-GCM, bound to vault + invoice) and the escrow stores
+only that 117-byte ciphertext plus a creation-order index. GitHub
+Actions runs relayer/src/watcher.ts every 10 minutes; it scans both
+vaults with watch_count/watch_page, decrypts due Funded rows in memory,
+and calls permissionless auto_release_invoice. No public watchlist and
+no plaintext seller-invoice link. A fake or wrong-seller payload cannot
+divert money because the contract still checks seller_commitment.
 
 Digital delivery: seller can attach a file up to 5MB. It is encrypted in the browser, its hash is committed on chain before payment, and buyer confirming download on chain closes refund before decrypt in the normal UI flow.
 
@@ -141,11 +148,14 @@ Hidden or reduced:
 
 - No reusable payment address. Each invoice gets a fresh W address, so
   buyers do not build a public graph around one seller address.
-- Seller payout address is not stored and not emitted in events. Only
-  SHA-256 of "dead-drop-seller-v1:" plus the address is stored. It is
-  revealed at claim, when payout happens anyway.
-- Invoice numbers are crypto random u64 values, not a sequence. Invoice
-  count and order do not leak from numbering.
+- Seller payout address is not stored in plaintext and not emitted in
+  events. The escrow stores SHA-256 of "dead-drop-seller-v1:" plus the
+  address, and a watcher-encrypted copy of the address. Only the watcher
+  can decrypt that copy, in memory, to trigger auto release. It is
+  revealed on chain at claim, when payout happens anyway.
+- Invoice numbers are crypto random u64 values, not a sequence. The v10
+  watcher index does reveal invoice count and creation order in each
+  shared vault; it does not reveal seller addresses.
 - Creation needs no seller signature. A fresh account can submit it, so
   the seller wallet does not have to appear at creation.
 - The web app sets up the shared vault automatically so users never
@@ -185,12 +195,27 @@ refund on missed deadline still protects buyer.
 
 | | XLM vault | USDC vault |
 |---|---|---|
-| Escrow | CCGWHSYWVWM5IHXUWG4E7FKWMXJKIFZV7PTSCCN3MOCHQARILDCTABEF | CBB5FPUXCOCO72KAO4J5BIOUS77ZRI25UGXUD5OY2X7NLXOKGIOLK2LU |
+| Escrow | CCPMU25QJXWOXKIR2SC3FRMAOBDEH73CPIYSGEZNXSV3A42WS4LPY2CO | CAICYMWTISXIKEOGQHD6JUCACE7LZXGR57MC3XT2YGTCCMBYYF5TMDHQ |
 | Token SAC | CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC | CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA |
-| Deploy tx | 28da47efefb7f182dbdb1ffd4fb569a5db5ac21f0db9353d031621af44616e8f | 11fd9f571dd9f33ca88072087f25ab196924634fb5c034f855225bc82c6dea24 |
+| Deploy tx | ac497ccfc1f973dbcbecceda5e424814e64b672bff4d591ad6fd019b35958d87 | 1f6bc1139bd22ea9e5f1520f5e13f0b1f8c014af1c785bdd58b6739f65418ca0 |
 
-Wasm hash dd3320baba103bdc40f4fa6419812d9c810faa325bcac7a3ad1d09875fdd2295,
-19,831 bytes. Full record in deployment.json.
+Wasm hash 69c58f047f89f7f1479b8c30acd5f82e2885f526227c780463507b5185d00c79,
+22,138 bytes. Upload tx
+8e9194a15b3034dc48f53ba295f30b3aad6f0f20f8d65c9548cf21013f2d4888.
+Full record, including previous v9 vaults, in deployment.json.
+Invoices created on v9 are not in the v10 watcher index; new invoices
+created by the live site are.
+
+Verified live watcher E2E on v10 XLM vault, 2026-12-26: five 1 XLM
+invoices created/funded/marked with 600 second windows. Early watcher
+scanned 5, released 0. After silence, watcher auto-released main invoice
+404245958918424273 in tx
+b7a5be895790c4991671e5ff6903369452d9c3683e02fd652780feee42939572;
+seller balance rose exactly 1 XLM. Wrong-seller payload failed contract
+error 11 and stayed Funded, fake ciphertext failed AES-GCM and stayed
+Funded, refunded and already-claimed rows were skipped. Rerun scanned 5,
+released 0, invalid 2, failures 0. Public payloads contained no seller
+address. Full tx record in deployment.json under e2eV10Watcher.
 
 Verified live E2E on v8 vaults, 2026-12-24: invoice 46677670683271661
 funded (tx 60e1deec474ee99df52dd8200e44c5de3f728e7353fa69abcc0e8a8d37bdbb75),
@@ -245,6 +270,15 @@ buyer to release. Refund buyer only, only on missed delivery deadline or in chec
 window. Auto release after marked check window needs no code, pays
 only committed seller.
 
+Watcher trust, plainly: the watcher operator can decrypt seller payout
+addresses for invoices in the shared vaults and therefore learn the
+seller-invoice link before payout. The watcher cannot divert payout,
+release early, refund, or change terms; the contract rejects early and
+wrong-seller calls. If the watcher is down, seller/anyone can still tap
+auto release after the check window. The existing GitHub Actions secret
+DEAD_DROP_WATCHER_SECRET derives the decryption key, so no second secret
+is stored.
+
 ## Technical notes
 
 - CAP-0084 muxed contract encoding: version byte 176, 32 byte contract
@@ -271,7 +305,8 @@ only committed seller.
   auto release, one message copy, automatic
   shared vault, demo wallet, Freighter, Wallets Kit.
 - relayer: polls RPC for to_muxed_id payment events, verifies exact
-  amount and status, credits automatically. Idempotent.
+  amount and status, credits automatically. Idempotent. Its watcher
+  scans encrypted v10 registrations and auto-releases due invoices.
 - cli: derive, decode, hash, pay, create, fund, claim, refund,
   auto-release, get,
   verify-event. Random invoice ids by default.
@@ -283,8 +318,13 @@ only committed seller.
     cd relayer && npm install && npm run build
     DEAD_DROP_ADMIN_SECRET=S... node relayer/dist/index.js --once
 
-The live demo does not need you to run this. It is the watcher that
-credits plain W address payments automatically.
+The live demo does not need you to run this. That process credits plain
+W address payments. Auto release is separate and already scheduled:
+
+    DEAD_DROP_WATCHER_SECRET=... npm run watcher
+
+It reads vault ids from deployment.json, scans watch_page, decrypts due
+seller payloads in memory, and never logs seller addresses.
 
 ## Competitors, honest table
 
@@ -298,12 +338,13 @@ credits plain W address payments automatically.
 
 ## Tests
 
-- Contract: cargo test, 18 of 18 pass. Random id, seller hidden,
+- Contract: cargo test, 19 of 19 pass. Random id, seller hidden,
   seller release and refund rejected, window bounds, early release,
   refund locked until missed deadline, refund in check window, auto only after mark,
   muxed credit gate.
 - CLI: npm test, 8 of 8 pass.
-- Relayer: npm test, 18 of 18 pass.
+- Relayer: npm test, 19 of 19 pass, including watcher payload
+  roundtrip, fake ciphertext, copied payload, and wrong-secret tests.
 - Web: npm run build passes.
 - Live E2E above.
 

@@ -60,6 +60,12 @@ fn preimage(env: &Env) -> Bytes {
     Bytes::from_slice(env, b"dead-drop-test-preimage-0123456789abcdef")
 }
 
+fn watcher_payload(env: &Env) -> Bytes {
+    let mut payload = [0u8; 117];
+    payload[0] = 1;
+    Bytes::from_slice(env, &payload)
+}
+
 fn commitment(env: &Env) -> BytesN<32> {
     BytesN::from_array(env, &env.crypto().sha256(&preimage(env)).to_array())
 }
@@ -82,6 +88,7 @@ fn create(env: &Env, fx: &Fixture) -> u64 {
         &AMOUNT,
         &commitment(env),
         &3_600,
+        &watcher_payload(env),
     )
 }
 
@@ -108,11 +115,11 @@ fn create_invoice_uses_caller_random_id_and_hides_seller() {
 
     // Duplicate id and id 0 rejected.
     assert_eq!(
-        escrow.try_create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600),
+        escrow.try_create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600, &watcher_payload(&env)),
         Err(Ok(Error::InvoiceExists))
     );
     assert_eq!(
-        escrow.try_create_invoice(&0, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600),
+        escrow.try_create_invoice(&0, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600, &watcher_payload(&env)),
         Err(Ok(Error::InvalidId))
     );
 }
@@ -124,34 +131,34 @@ fn create_invoice_rejects_bad_amount_and_bad_window() {
     let escrow = client(&env, &fx);
 
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &0, &commitment(&env), &3_600),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &0, &commitment(&env), &3_600, &watcher_payload(&env)),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &-5, &commitment(&env), &3_600),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &-5, &commitment(&env), &3_600, &watcher_payload(&env)),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &0),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &0, &watcher_payload(&env)),
         Err(Ok(Error::InvalidWindow))
     );
     // Too short: under 10 minutes.
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &599),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &599, &watcher_payload(&env)),
         Err(Ok(Error::InvalidWindow))
     );
     // Exactly 10 minutes is allowed.
     assert!(escrow
-        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &600)
+        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &600, &watcher_payload(&env))
         .is_ok());
     // Too long: over 30 days. Crazy lockups are rejected.
     assert_eq!(
-        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600 + 1)),
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600 + 1), &watcher_payload(&env)),
         Err(Ok(Error::InvalidWindow))
     );
     // Exactly 30 days is allowed.
     assert!(escrow
-        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600))
+        .try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30 * 24 * 3_600), &watcher_payload(&env))
         .is_ok());
 }
 
@@ -446,7 +453,7 @@ fn mark_delivered_shrinks_refund_window() {
     let token = token_client(&env, &fx);
     // 30 day window invoice
     let id = random_id();
-    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600));
+    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600), &watcher_payload(&env));
     // cannot mark before funded
     assert_eq!(escrow.try_mark_delivered(&id, &preimage(&env), &None), Err(Ok(Error::InvalidStatus)));
     escrow.fund_invoice(&fx.buyer, &id);
@@ -474,7 +481,7 @@ fn after_check_window_refund_closes_auto_pays_seller() {
     let escrow = client(&env, &fx);
     let token = token_client(&env, &fx);
     let id = random_id();
-    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600));
+    escrow.create_invoice(&id, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &(30*24*3600), &watcher_payload(&env));
     escrow.fund_invoice(&fx.buyer, &id);
     let deadline = escrow.mark_delivered(&id, &preimage(&env), &None);
     env.ledger().set_timestamp(deadline);
@@ -509,4 +516,39 @@ fn digital_download_closes_refund() {
     assert_eq!(escrow.try_confirm_download(&fx.buyer, &id, &fh), Err(Ok(Error::AlreadyDownloaded)));
     escrow.claim_invoice(&fx.buyer, &id, &preimage(&env), &fx.seller);
     assert_eq!(token.balance(&fx.seller), AMOUNT);
+}
+
+
+#[test]
+fn watcher_payload_and_index_are_stored_without_plaintext_seller() {
+    let env = Env::default();
+    let fx = setup(&env);
+    let escrow = client(&env, &fx);
+    let first = create(&env, &fx);
+    let second = create(&env, &fx);
+    assert_eq!(escrow.watch_count(), 2);
+    let page = escrow.watch_page(&0, &50);
+    assert_eq!(page.len(), 2);
+    assert_eq!(page.get(0).unwrap().invoice_id, first);
+    assert_eq!(page.get(1).unwrap().invoice_id, second);
+    assert_eq!(page.get(0).unwrap().watcher_payload, watcher_payload(&env));
+    assert_eq!(escrow.watch_page(&1, &1).len(), 1);
+    assert_eq!(escrow.watch_page(&2, &50).len(), 0);
+    // Duplicate creation cannot add a second watcher row.
+    assert_eq!(
+        escrow.try_create_invoice(&first, &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600, &watcher_payload(&env)),
+        Err(Ok(Error::InvoiceExists))
+    );
+    assert_eq!(escrow.watch_count(), 2);
+    // Fake / malformed ciphertext shapes are rejected at creation.
+    assert_eq!(
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600, &Bytes::from_slice(&env, b"seller-in-plaintext")),
+        Err(Ok(Error::InvalidWatcherPayload))
+    );
+    let mut wrong_version = [0u8; 117];
+    wrong_version[0] = 2;
+    assert_eq!(
+        escrow.try_create_invoice(&random_id(), &seller_commitment(&env, &fx), &AMOUNT, &commitment(&env), &3_600, &Bytes::from_slice(&env, &wrong_version)),
+        Err(Ok(Error::InvalidWatcherPayload))
+    );
 }
