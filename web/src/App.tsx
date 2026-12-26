@@ -1377,17 +1377,17 @@ export default function App() {
           <div className="how" aria-label="How it works" data-reveal>
             <div>
               
-              <h4>1 · Create</h4>
+              <h4>I · Create</h4>
               <p>Seller sets amount and window, sends buyer one message with payment and release links.</p>
             </div>
             <div>
               
-              <h4>2 · Pay</h4>
+              <h4>II · Pay</h4>
               <p>Buyer pays the link. Money is held safely, tagged with the invoice number.</p>
             </div>
             <div>
               
-              <h4>3 · Release</h4>
+              <h4>III · Release</h4>
               <p>Seller marks delivered by deadline, buyer checks, releases or refunds if fake. Missed deadline, buyer refunds.</p>
             </div>
           </div>
