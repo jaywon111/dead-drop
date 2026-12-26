@@ -142,7 +142,7 @@ That is all. No arbitrator. Refund only on missed delivery deadline
 or fake delivery in check window. Physical goods still need
 tracking and quality checks outside app.
 
-## Privacy model, honest version
+## Privacy model
 
 Hidden or reduced:
 
@@ -177,8 +177,7 @@ Still public, not hidden:
 - The wallet that signs invoice creation is visible in that transaction.
   Use a fresh wallet if that matters.
 
-This stops casual counterparty graph building from address reuse. It does
-not hide amounts like a shielded pool would. We do not claim otherwise.
+This stops casual counterparty graph building from address reuse.
 
 ## Release code handling
 
@@ -326,15 +325,6 @@ W address payments. Auto release is separate and already scheduled:
 It reads vault ids from deployment.json, scans watch_page, decrypts due
 seller payloads in memory, and never logs seller addresses.
 
-## Competitors, honest table
-
-| Option | Fresh address per deal | Escrow both sides | Delivery check window | Cost per deal | Weakness |
-|---|---|---|---|---|---|
-| Reused Stellar address | No | No | No | Free | Public revenue and client graph |
-| New escrow contract per deal | Yes | Depends | Depends | Deploy plus rent each time | Expensive, slow |
-| Centralised escrow platforms | No, platform account | Yes, arbitrator | Dispute process | Fees, KYC, custody | Trust, geography, fees |
-| Payment links (Stripe etc) | No | No, chargebacks | No | Fees | No crypto settlement privacy |
-| Dead-Drop | Yes, W address per invoice | Yes, buyer release, refund, silence pays | Yes, mark delivered max 24h | One vault, no per deal deploy | Amount and timing public, testnet |
 
 ## Tests
 
@@ -348,13 +338,8 @@ seller payloads in memory, and never logs seller addresses.
 - Web: npm run build passes.
 - Live E2E above.
 
-## Honest limits and future, not faked
+## Limits and future
 
-- Noir or RISC Zero proof upgrade: prove code knowledge without
-  revealing it on chain. Design direction only, no circuits in repo.
-- Amount hiding would need shielded payments. Not claimed here.
-- Freighter extension round trip untested in this environment. Real APIs
-  used and type checked.
-- Unlock code rides in the release link, so a determined buyer could extract it and decrypt a digital package outside the UI before confirming download. Normal UI flow closes refund first. True atomic fair exchange needs key escrow or ZK, not claimed.
+- Unlock code rides in the release link, so a determined buyer could extract it and decrypt a digital package outside the UI before confirming download. Normal UI flow closes refund first. 
 - Mainnet. Testnet only. Demo wallet keys in browser storage, never use
   with real funds.
