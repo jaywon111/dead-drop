@@ -274,7 +274,6 @@ export default function App() {
   const [cNote, setCNote] = useState('');
   const [cMinutes, setCMinutes] = useState('4320');
   const [cPass, setCPass] = useState(() => suggestReleaseCode());
-  const [showPass, setShowPass] = useState(false);
   const [receiptCode, setReceiptCode] = useState<string | null>(null);
   const [receiptSeller, setReceiptSeller] = useState<string | null>(null);
   const [showReceiptCode, setShowReceiptCode] = useState(false);
@@ -575,7 +574,6 @@ export default function App() {
       setReceiptCode(cPass);
       setReceiptSeller(sellerAddress);
       setShowReceiptCode(false);
-      setShowPass(false);
       setCPass(suggestReleaseCode());
       saveInvoice(inv);
       setPW(w); setPAmount(cAmount); setPAsset(cAsset);
@@ -976,27 +974,6 @@ export default function App() {
                   unlocks. Physical or service? Leave empty, mark delivered timeline applies.
                 </p>
                 {digitalFile && <p className="hint">Selected: {digitalFile.name}</p>}
-              </div>
-
-              <div className="field">
-                <label htmlFor="c-pass">Release code (in the release link)</label>
-                <input id="c-pass" className="mono" type={showPass ? 'text' : 'password'}
-                  value={cPass} onChange={(e) => setCPass(e.target.value)}
-                  placeholder="At least 8 characters" autoComplete="off" />
-                <p className="hint">
-                  Auto generated. It rides in the release link. Release cannot
-                  work before payment, and only the buyer who paid can use it.
-                </p>
-                <div className="btn-row" style={{ marginTop: 10 }}>
-                  <button type="button" className="btn btn-small"
-                    onClick={() => { setCPass(suggestReleaseCode()); setShowPass(false); }}>
-                    New code
-                  </button>
-                  <button type="button" className="btn btn-small" onClick={() => setShowPass((s) => !s)}>
-                    {showPass ? 'Hide' : 'Show'}
-                  </button>
-                  {cPass && <CopyBtn text={cPass} label="Copy code" />}
-                </div>
               </div>
 
               <details className="vault-details">
