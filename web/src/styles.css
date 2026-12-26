@@ -210,3 +210,28 @@ footer code{color:var(--ink);word-break:break-all}
 .proof-input::placeholder{color:#8b8b93;-webkit-text-fill-color:#8b8b93;opacity:1}
 .proof-input:focus{border-color:var(--ink);outline:2px solid var(--accent);outline-offset:2px}
 .field input.mono,.field textarea.mono{margin:0;background:transparent;border:0;border-bottom:1px solid var(--line-strong);padding:12px 2px}
+
+/* Wallet first: sticky choice + first-screen start panel */
+.wallet-bar{position:sticky;top:0;z-index:60;display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 0;background:rgba(9,9,11,.94);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-strong)}
+.wallet-status{font-family:var(--mono);font-size:12px;color:var(--muted);min-width:0}
+.wallet-status b{color:var(--accent);font-weight:600}
+.wallet-actions{display:flex;gap:8px;flex:none}
+.wallet-btn{background:transparent;border:1px solid var(--line-strong);color:var(--ink);padding:10px 14px;font-size:13px;font-weight:700;cursor:pointer}
+.wallet-btn.active{background:var(--accent);border-color:var(--accent);color:#09090b}
+.wallet-btn:disabled{opacity:.55;cursor:wait}
+.wallet-start{display:grid;grid-template-columns:minmax(0,7fr) minmax(260px,5fr);gap:28px;align-items:center;border:1px solid var(--line-strong);border-left:4px solid var(--accent);background:rgba(16,16,18,.92);padding:clamp(20px,4vw,34px);margin-top:22px}
+.wallet-start-kicker{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.wallet-start h2{font-size:clamp(30px,5vw,54px);line-height:.95;letter-spacing:-.04em;margin-bottom:12px}
+.wallet-start p{color:#c9c9cf;line-height:1.6;max-width:58ch}
+.wallet-start-msg{color:var(--accent)!important;margin-top:12px;font-size:14px}
+.wallet-start-actions{display:grid;gap:12px}
+.wallet-start-actions .btn{width:100%;padding:17px 18px}
+.wallet-demo-btn{background:var(--accent);border-color:var(--accent);color:#09090b}
+.tabs{top:57px}
+@media(max-width:760px){
+ .wallet-bar{align-items:stretch;flex-direction:column;gap:9px;padding:10px 0}
+ .wallet-actions{display:grid;grid-template-columns:1fr 1fr}
+ .wallet-btn{padding:11px 8px}
+ .wallet-start{grid-template-columns:1fr;gap:20px;padding:20px;margin-top:16px}
+ .tabs{top:91px}
+}

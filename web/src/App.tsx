@@ -858,6 +858,16 @@ export default function App() {
     setReceiptCode(null); setClPass('');
   };
 
+  const chooseDemoWallet = async () => {
+    setSignerMode('demo');
+    setWalletMsg('Filling your demo wallet with 10,000 free test XLM…');
+    try {
+      await getFreeTestMoney();
+    } catch (e) {
+      setWalletMsg(describeError(e));
+    }
+  };
+
   const signerPicker = (
     <SignerPicker mode={signerMode} setMode={setSignerMode} external={external}
       onConnect={connectExternal} connecting={connecting} />
@@ -875,6 +885,24 @@ export default function App() {
             : 'Network unreachable. retry'}
         </span>
         <span>One payment address per invoice</span>
+      </div>
+
+      <div className="wallet-bar" aria-label="Wallet">
+        <span className="wallet-status">
+          {signerMode === 'demo'
+            ? <>Demo wallet · <b>{fundBusy ? 'filling…' : balances.xlm === null ? 'not filled yet' : `${balances.xlm} test XLM`}</b></>
+            : external
+              ? <>Connected · <b>{short(external.address, 8)}</b></>
+              : 'No wallet connected'}
+        </span>
+        <span className="wallet-actions">
+          <button type="button" className={signerMode === 'demo' ? 'wallet-btn active' : 'wallet-btn'} onClick={chooseDemoWallet} disabled={fundBusy}>
+            {fundBusy ? 'Filling demo…' : 'Use demo wallet'}
+          </button>
+          <button type="button" className={signerMode === 'external' ? 'wallet-btn active' : 'wallet-btn'} onClick={connectExternal} disabled={connecting}>
+            {connecting ? 'Connecting…' : external ? 'Reconnect wallet' : 'Connect wallet'}
+          </button>
+        </span>
       </div>
 
       <header className="masthead">
@@ -895,6 +923,22 @@ export default function App() {
           </div>
         </div>
         <div className="live-strip" role="status"><span className="verified">Live. test network</span><code>{ESCROW_CONTRACT_ID}</code><CopyBtn text={ESCROW_CONTRACT_ID} label="Copy vault address" /></div>
+        <section className="wallet-start" aria-label="Start here, pick a wallet">
+          <div>
+            <p className="wallet-start-kicker">Start here · pick a wallet</p>
+            <h2>{signerMode === 'demo' && balances.xlm !== null ? 'Demo wallet ready.' : 'No wallet? Use the demo.'}</h2>
+            <p>Tap demo and we fill it for you automatically with <strong>10,000 free test XLM</strong>. No signup, no real money, nothing to go claim elsewhere. Or connect your own Stellar testnet wallet.</p>
+            {walletMsg && <p className="wallet-start-msg" role="status">{walletMsg}</p>}
+          </div>
+          <div className="wallet-start-actions">
+            <button type="button" className="btn wallet-demo-btn" onClick={chooseDemoWallet} disabled={fundBusy}>
+              {fundBusy ? <><span className="spin" /> Filling 10,000 test XLM…</> : signerMode === 'demo' && balances.xlm !== null ? `Demo ready · ${balances.xlm} test XLM` : 'Use demo wallet · auto-fill 10,000'}
+            </button>
+            <button type="button" className="btn" onClick={connectExternal} disabled={connecting}>
+              {connecting ? <><span className="spin" /> Connecting…</> : external ? `Connected ${short(external.address, 8)}` : 'Connect my wallet'}
+            </button>
+          </div>
+        </section>
         </div>
       </header>
 
